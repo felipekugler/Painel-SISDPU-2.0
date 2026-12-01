@@ -25,6 +25,9 @@ function peticaoInicialApp(pajNorm, pajLabel, modoPagina = false) {
     const CHAVE_PREPARADO = 'painel_peticao_inicial_preparado_' + pajNorm;
     return {
         modoPagina, visor: null, visorExpandido: false, _tSalvar: null,
+        // Edição dos PDFs (página própria, 27/11/2026) — services/ajuizamento_pdf_service
+        ultimaOp: null, limiteBytes: 9 * 1024 * 1024, opRodando: false, visorPausado: false, reordenando: false, _ordemAntes: null,
+        ed: { tipo: null },
         aberto: false, fase: 'plano', carregando: false, erro: '',
         arquivos: [], renomeados: [], dados: null, tiposTodos: [], estadosCivis: [], especialidadesConhecidas: [],
         representados: [], representantes: [], entidades: [], entidadesEm: '', infoAdicionaisOpcoes: [],
@@ -40,7 +43,7 @@ function peticaoInicialApp(pajNorm, pajLabel, modoPagina = false) {
             if (this.modoPagina) {
                 this.abrir();
                 window.addEventListener('keydown', (ev) => {
-                    if (!this.visor || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+                    if (!this.visor || this.ed.tipo || ev.altKey || ev.ctrlKey || ev.metaKey) return;
                     if (/^(INPUT|SELECT|TEXTAREA)$/.test((ev.target && ev.target.tagName) || '') || (ev.target && ev.target.isContentEditable)) return;
                     if (ev.key === 'ArrowLeft') { ev.preventDefault(); this.navegar(-1); }
                     if (ev.key === 'ArrowRight') { ev.preventDefault(); this.navegar(1); }
@@ -81,7 +84,9 @@ function peticaoInicialApp(pajNorm, pajLabel, modoPagina = false) {
                 const resp = await fetch('/api/peticao-inicial/plano/' + encodeURIComponent(pajNorm));
                 const j = await resp.json();
                 if (!j.ok) { this.erro = j.erro || 'Falha ao montar o plano.'; return; }
-                this.arquivos = j.arquivos.map((a) => ({ ...a, incluir: a.incluir !== false }));
+                this.arquivos = j.arquivos.map((a) => ({ ...a, incluir: a.incluir !== false, marcado: false }));
+                this.ultimaOp = j.ultima_operacao || null;
+                if (j.limite_bytes) this.limiteBytes = j.limite_bytes;
                 this.renomeados = j.renomeados || [];
                 this.dados = j.dados;
                 this.tiposTodos = j.tipos_todos || [];
@@ -149,7 +154,190 @@ function peticaoInicialApp(pajNorm, pajLabel, modoPagina = false) {
                 }
             }, 400);
         },
-        linkArquivo(a) { return '/files/' + pajNorm + '/' + a.caminho; },
+        linkArquivo(a) { return '/files/' + pajNorm + '/' + a.caminho + (a.mtime ? '?v=' + a.mtime : ''); },
+
+        // ---------------- Edição dos PDFs da pasta Ajuizamento ----------------
+        marcadosLista() { return this.arquivos.filter((a) => a.marcado); },
+        limparMarcados() { this.arquivos.forEach((a) => { a.marcado = false; }); },
+        acimaLimite(a) { return a.tamanho > this.limiteBytes; },
+        _prefixo(nome) {
+            const stem = nome.replace(/\.pdf$/i, '');
+            const m = stem.match(/^\s*(\d+(?:\.\d+)*)\s*-\s*(.*)$/);
+            return m ? { p: m[1], r: m[2].trim() } : { p: '', r: stem.trim() };
+        },
+        _aplicarEstado(j, preferir) {
+            this.arquivos = (j.arquivos || []).map((a) => ({ ...a, incluir: a.incluir !== false, marcado: false }));
+            this.ultimaOp = j.ultima_operacao || null;
+            if (j.limite_bytes) this.limiteBytes = j.limite_bytes;
+            if (preferir && this.arquivos.some((a) => a.nome === preferir)) this.visor = 'Ajuizamento/' + preferir;
+            else if (!this.arqVisor()) this.visor = null;
+        },
+        async _op(operacao, corpo, msgOk) {
+            if (this.opRodando) return null;
+            this.opRodando = true;
+            // O visualizador segura o PDF aberto e o Windows não deixa renomear/
+            // mover arquivo em uso: solta o documento antes da operação.
+            this.visorPausado = true;
+            await new Promise((res) => setTimeout(res, 700));
+            try {
+                const r = await fetch('/api/peticao-inicial/pdf/' + encodeURIComponent(pajNorm) + '/' + operacao, {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo || {}),
+                });
+                const j = await r.json();
+                if (!j.ok) { showToast(j.erro || 'A operação falhou.', 'error'); return null; }
+                const criados = (j.resultado && j.resultado.criados) || [];
+                this._aplicarEstado(j, criados[0]);
+                if (msgOk) showToast(typeof msgOk === 'function' ? msgOk(j.resultado) : msgOk, 'success');
+                return j;
+            } catch (e) {
+                showToast('Erro de rede: ' + e, 'error');
+                return null;
+            } finally {
+                this.opRodando = false;
+                this.visorPausado = false;
+            }
+        },
+        fecharEd() { if (!this.opRodando) this.ed = { tipo: null }; },
+        kb(n) { return n >= 1048576 ? (n / 1048576).toFixed(1).replace('.', ',') + ' MB' : Math.round(n / 1024) + ' KB'; },
+
+        // Juntar
+        abrirJuntar() {
+            const sel = this.marcadosLista();
+            if (sel.length < 2) return;
+            this.ed = { tipo: 'juntar', itens: sel.map((a) => ({ nome: a.nome, tipo: a.tipo, tamanho: a.tamanho })),
+                        nome: sel[0].nome, tipoEproc: sel[0].tipo || '' };
+        },
+        moverItemJuntar(i, d) {
+            const l = this.ed.itens, k = i + d;
+            if (k < 0 || k >= l.length) return;
+            [l[i], l[k]] = [l[k], l[i]];
+        },
+        tiposJuntar() {
+            const vistos = [...new Set(this.ed.itens.map((x) => x.tipo).filter(Boolean))];
+            return [...vistos, ...this.tiposTodos.filter((t) => !vistos.includes(t))];
+        },
+        async confirmarJuntar() {
+            const e = this.ed;
+            const j = await this._op('juntar', { nomes: e.itens.map((x) => x.nome), nome: e.nome, tipo: e.tipoEproc },
+                (r) => 'Arquivos juntados em ' + r.criados[0] + (r.acima_limite ? ' — passou de 9 MB: use Comprimir.' : '.'));
+            if (j) this.ed = { tipo: null };
+        },
+
+        // Páginas: dividir / extrair / girar-excluir (um modal com miniaturas)
+        async abrirPaginas(a, modo) {
+            if (!a) return;
+            let info;
+            try {
+                info = await (await fetch('/api/peticao-inicial/pdf/' + encodeURIComponent(pajNorm) + '/info?nome=' + encodeURIComponent(a.nome))).json();
+            } catch (e) { info = { ok: false, erro: String(e) }; }
+            if (!info.ok) { showToast(info.erro || 'Não consegui abrir o PDF.', 'error'); return; }
+            const pr = this._prefixo(a.nome);
+            this.ed = { tipo: 'paginas', modo: modo || 'dividir', nome: a.nome, tipoOrig: a.tipo || '', v: a.mtime || 0,
+                        n: info.paginas, pref: pr.p, resto: pr.r, cortes: [], nomesPartes: {}, tiposPartes: {},
+                        sel: [], novoNome: (pr.p ? pr.p + '.1 - ' : '') + pr.r + ' - extrato', novoTipo: '',
+                        rot: {}, del: [], ampliada: null };
+        },
+        miniUrl(i, larg) {
+            return '/api/peticao-inicial/pdf/' + encodeURIComponent(pajNorm) + '/miniatura?nome=' + encodeURIComponent(this.ed.nome)
+                + '&pagina=' + i + '&largura=' + (larg || 160) + '&v=' + this.ed.v;
+        },
+        paginasLista() { return Array.from({ length: this.ed.n || 0 }, (_, i) => i); },
+        toggleCorte(i) {
+            const c = this.ed.cortes, k = c.indexOf(i);
+            if (k >= 0) c.splice(k, 1); else c.push(i);
+            c.sort((x, y) => x - y);
+        },
+        partesDividir() {
+            const e = this.ed, limites = [...e.cortes, e.n - 1], out = [];
+            let ini = 0;
+            limites.forEach((fim, k) => {
+                const i = k + 1;
+                out.push({ i, ini, fim,
+                           nome: e.nomesPartes[i] ?? ((e.pref ? e.pref + '.' + i + ' - ' : '') + e.resto + ' - parte ' + i),
+                           tipo: e.tiposPartes[i] ?? e.tipoOrig });
+                ini = fim + 1;
+            });
+            return out;
+        },
+        parteDaPagina(i) { return this.partesDividir().findIndex((p) => i >= p.ini && i <= p.fim) + 1; },
+        toggleSel(i) {
+            const l = this.ed.modo === 'extrair' ? this.ed.sel : this.ed.del, k = l.indexOf(i);
+            if (k >= 0) l.splice(k, 1); else l.push(i);
+        },
+        girar(i, g) { this.ed.rot[i] = (((this.ed.rot[i] || 0) + g) % 360 + 360) % 360; },
+        podeConfirmarPaginas() {
+            const e = this.ed;
+            if (e.modo === 'dividir') return e.cortes.length > 0;
+            if (e.modo === 'extrair') return e.sel.length > 0 && e.sel.length < e.n && !!(e.novoNome || '').trim();
+            return e.del.length > 0 || Object.values(e.rot).some((g) => g % 360);
+        },
+        async confirmarPaginas() {
+            const e = this.ed;
+            let j;
+            if (e.modo === 'dividir') {
+                const partes = this.partesDividir().map((p) => ({
+                    paginas: Array.from({ length: p.fim - p.ini + 1 }, (_, k) => p.ini + k), nome: p.nome, tipo: p.tipo }));
+                j = await this._op('repartir', { nome: e.nome, partes, operacao: 'dividir' },
+                    (r) => 'Arquivo dividido em ' + r.criados.length + ' partes.');
+            } else if (e.modo === 'extrair') {
+                const sel = [...e.sel].sort((x, y) => x - y);
+                const resto = this.paginasLista().filter((i) => !sel.includes(i));
+                j = await this._op('repartir', { nome: e.nome, operacao: 'extrair', partes: [
+                    { paginas: resto, nome: e.nome, tipo: e.tipoOrig },
+                    { paginas: sel, nome: e.novoNome, tipo: e.novoTipo }] },
+                    (r) => sel.length + ' página(s) extraída(s) para ' + r.criados[1] + '.');
+            } else {
+                j = await this._op('paginas', { nome: e.nome, rotacoes: e.rot, excluir: e.del }, 'Páginas atualizadas.');
+            }
+            if (j) this.ed = { tipo: null };
+        },
+
+        // Comprimir
+        abrirComprimir(lista) {
+            const itens = (lista && lista.length ? lista : this.marcadosLista()).map((a) => ({ nome: a.nome, tamanho: a.tamanho }));
+            if (!itens.length) return;
+            this.ed = { tipo: 'comprimir', itens, dividir: true };
+        },
+        async confirmarComprimir() {
+            const e = this.ed;
+            const j = await this._op('comprimir', { nomes: e.itens.map((x) => x.nome), dividir: e.dividir }, (r) =>
+                r.resultados.map((x) => !x.comprimido ? 'sem ganho de tamanho'
+                    : this.kb(x.antes) + ' → ' + this.kb(x.depois) + (x.dividido ? ' (dividido em ' + x.criados.length + ' partes)' : '')).join(' · '));
+            if (j) this.ed = { tipo: null };
+        },
+
+        // Reordenar (renumera os prefixos = ordem de envio ao e-proc)
+        iniciarReordenar() { this._ordemAntes = this.arquivos.map((a) => a.nome); this.reordenando = true; this.limparMarcados(); },
+        moverArq(a, d) {
+            const l = this.arquivos, i = l.indexOf(a), k = i + d;
+            if (i < 0 || k < 0 || k >= l.length) return;
+            l.splice(k, 0, l.splice(i, 1)[0]);
+        },
+        ordemMudou() { return !!this._ordemAntes && this.arquivos.map((a) => a.nome).join('|') !== this._ordemAntes.join('|'); },
+        cancelarReordenar() {
+            if (this._ordemAntes) {
+                const pos = new Map(this._ordemAntes.map((n, i) => [n, i]));
+                this.arquivos.sort((x, y) => pos.get(x.nome) - pos.get(y.nome));
+            }
+            this.reordenando = false; this._ordemAntes = null;
+        },
+        async salvarOrdem() {
+            if (!this.ordemMudou()) { this.cancelarReordenar(); return; }
+            const visorNome = (this.arqVisor() || {}).nome;
+            const j = await this._op('reordenar', { ordem: this.arquivos.map((a) => a.nome) }, 'Nova ordem salva — arquivos renumerados.');
+            if (j) {
+                this.reordenando = false; this._ordemAntes = null;
+                const novo = visorNome && (j.resultado.renomes || {})[visorNome];
+                if (novo) this.visor = 'Ajuizamento/' + novo;
+            }
+        },
+
+        // Desfazer
+        abrirDesfazer() { if (this.ultimaOp) this.ed = { tipo: 'desfazer' }; },
+        async confirmarDesfazer() {
+            const j = await this._op('desfazer', {}, (r) => 'Desfeito: ' + r.desfeito);
+            if (j) this.ed = { tipo: null };
+        },
         opcoesTipo(atual) {
             const l = this.tiposTodos.slice();
             if (atual && !l.includes(atual)) l.unshift(atual);

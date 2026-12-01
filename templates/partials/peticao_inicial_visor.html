@@ -47,6 +47,8 @@
                             <option :value="t" x-text="t" :selected="t === arqVisor().tipo"></option>
                         </template>
                     </select>
+                    <button type="button" class="btn btn-xs shrink-0" @click="abrirPaginas(arqVisor(), 'dividir')" :disabled="opRodando"
+                            title="Dividir, extrair, girar ou excluir páginas deste documento">Páginas…</button>
                     <div class="ml-auto shrink-0">
                         <button type="button" class="btn btn-xs btn-outline btn-error" x-show="arqVisor().incluir" @click="excluirArq(arqVisor())"
                                 title="O arquivo continua na pasta Ajuizamento, só não é enviado ao e-proc; dá para incluir de novo">✕ Excluir do ajuizamento</button>
@@ -60,7 +62,11 @@
                  style="background: #dc2626">
                 Documento excluído do ajuizamento. Inclua-o se for preciso.
             </div>
-            <iframe class="flex-1 w-full bg-base-200" :src="linkArquivo(arqVisor()) + '#view=FitH&navpanes=0'"></iframe>
+            <div :class="visorPausado ? '' : 'hidden'" class="flex-1 flex items-center justify-center gap-2 text-sm text-base-content/60">
+                <span class="loading loading-spinner loading-sm"></span> Aplicando a operação nos arquivos…
+            </div>
+            <iframe :class="visorPausado ? 'hidden' : ''" class="flex-1 w-full bg-base-200"
+                    :src="visorPausado ? 'about:blank' : linkArquivo(arqVisor()) + '#view=FitH&navpanes=0'"></iframe>
         </div>
     </template>
 </aside>

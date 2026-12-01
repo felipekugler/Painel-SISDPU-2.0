@@ -334,6 +334,21 @@ def _renomear_na_conferencia(paj_norm: str, trocas: list[dict]) -> None:
         gravar_conferencia(paj_norm, conf["excluidos"], conf["tipos"])
 
 
+def arquivos_conferidos(paj_norm: str) -> tuple[list[dict], list[dict]]:
+    """(renomeados, arquivos): saneia os nomes para o e-proc e devolve os PDFs
+    da pasta Ajuizamento com o estado da conferência aplicado (incluir/tipo)."""
+    renomeados = sanear_nomes_ajuizamento(paj_norm)
+    _renomear_na_conferencia(paj_norm, renomeados)
+    arquivos = listar_arquivos(paj_norm)
+    conf = ler_conferencia(paj_norm)
+    fora = set(conf["excluidos"])
+    for a in arquivos:
+        a["incluir"] = a["nome"] not in fora
+        if conf["tipos"].get(a["nome"]):
+            a["tipo"] = conf["tipos"][a["nome"]]
+    return renomeados, arquivos
+
+
 def listar_arquivos(paj_norm: str) -> list[dict]:
     pasta = _pasta(paj_norm) / "Ajuizamento"
     if not pasta.is_dir():
@@ -343,8 +358,10 @@ def listar_arquivos(paj_norm: str) -> list[dict]:
     for p in sorted(pasta.iterdir(), key=lambda x: x.name.lower()):
         if not p.is_file() or p.suffix.lower() != ".pdf":
             continue
+        st = p.stat()
         itens.append({"nome": p.name, "caminho": f"Ajuizamento/{p.name}",
-                      "tamanho": p.stat().st_size, "tipo": sugerir_tipo(p.name, catalogo)})
+                      "tamanho": st.st_size, "mtime": int(st.st_mtime),
+                      "tipo": sugerir_tipo(p.name, catalogo)})
     return itens
 
 
@@ -984,19 +1001,13 @@ def montar_plano(paj_norm: str) -> dict:
     pasta = _pasta(paj_norm)
     if not pasta.is_dir():
         return {"ok": False, "erro": "Pasta do PAJ não encontrada."}
-    renomeados = sanear_nomes_ajuizamento(paj_norm)
-    _renomear_na_conferencia(paj_norm, renomeados)
-    arquivos = listar_arquivos(paj_norm)
-    conf = ler_conferencia(paj_norm)
-    fora = set(conf["excluidos"])
-    for a in arquivos:
-        a["incluir"] = a["nome"] not in fora
-        if conf["tipos"].get(a["nome"]):
-            a["tipo"] = conf["tipos"][a["nome"]]
+    renomeados, arquivos = arquivos_conferidos(paj_norm)
     if not arquivos:
         return {"ok": False, "erro": "Pasta \"Ajuizamento\" vazia ou inexistente — organize os documentos antes."}
     dados = extrair_dados(paj_norm)
+    from services import ajuizamento_pdf_service as pdfs
     return {"ok": True, "arquivos": arquivos, "renomeados": renomeados,
+            "ultima_operacao": pdfs.ultima_operacao(paj_norm), "limite_bytes": pdfs.LIMITE_BYTES,
             "dados": dados, "ja_ajuizada": ajuizamento_anterior(paj_norm),
             "tipos_todos": _catalogo_tipos(), "estados_civis": ESTADOS_CIVIS,
             "especialidades_conhecidas": sorted({e for _, e in ESPECIALIDADES}),

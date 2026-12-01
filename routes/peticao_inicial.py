@@ -6,9 +6,10 @@ Pós-ajuizamento (gerenciamento + movimentação "Petição inicial" no SISDPU) 
 mora aqui: o front reaproveita os módulos já existentes
 (/api/acoes-eproc/gerenciar e o console "Ações no SISDPU" da página do PAJ)."""
 
+import asyncio
 import re
 
-from fastapi import APIRouter, Body, Request
+from fastapi import APIRouter, Body, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from ingestao import eproc_peticao_inicial
@@ -39,6 +40,73 @@ async def conferencia(paj_norm: PajNorm, payload: dict = Body(...)):
     conf = peticao_inicial_service.gravar_conferencia(
         paj_norm, payload.get("excluidos") or [], payload.get("tipos") or {})
     return JSONResponse({"ok": True, "conferencia": conf})
+
+
+# ---- Edição dos PDFs da pasta Ajuizamento (27/11/2026) — services/ajuizamento_pdf_service
+
+def _estado_arquivos(paj_norm: str) -> dict:
+    from services import ajuizamento_pdf_service as pdfs
+    renomeados, arquivos = peticao_inicial_service.arquivos_conferidos(paj_norm)
+    return {"ok": True, "arquivos": arquivos, "renomeados": renomeados,
+            "ultima_operacao": pdfs.ultima_operacao(paj_norm), "limite_bytes": pdfs.LIMITE_BYTES}
+
+
+@router.get("/api/peticao-inicial/arquivos/{paj_norm}")
+async def arquivos(paj_norm: PajNorm):
+    return JSONResponse(await asyncio.to_thread(_estado_arquivos, paj_norm))
+
+
+@router.get("/api/peticao-inicial/pdf/{paj_norm}/info")
+async def pdf_info(paj_norm: PajNorm, nome: str):
+    from services import ajuizamento_pdf_service as pdfs
+    try:
+        return JSONResponse({"ok": True, **await asyncio.to_thread(pdfs.info, paj_norm, nome)})
+    except pdfs.ErroOperacao as e:
+        return JSONResponse({"ok": False, "erro": str(e)}, status_code=400)
+
+
+@router.get("/api/peticao-inicial/pdf/{paj_norm}/miniatura")
+async def pdf_miniatura(paj_norm: PajNorm, nome: str, pagina: int, largura: int = 160):
+    from services import ajuizamento_pdf_service as pdfs
+    try:
+        png = await asyncio.to_thread(pdfs.miniatura, paj_norm, nome, pagina, max(60, min(largura, 1000)))
+    except pdfs.ErroOperacao as e:
+        return JSONResponse({"ok": False, "erro": str(e)}, status_code=404)
+    return Response(png, media_type="image/png", headers={"Cache-Control": "private, max-age=3600"})
+
+
+@router.post("/api/peticao-inicial/pdf/{paj_norm}/{operacao}")
+async def pdf_operacao(paj_norm: PajNorm, operacao: str, payload: dict = Body(default={})):
+    """juntar {nomes, nome, tipo} · repartir {nome, partes:[{paginas,nome,tipo}], operacao}
+    · paginas {nome, rotacoes:{pag:graus}, excluir:[pag]} · comprimir {nomes, dividir}
+    · reordenar {ordem} · desfazer {}. Devolve o resultado + o estado novo dos arquivos."""
+    from services import ajuizamento_pdf_service as pdfs
+    p = payload or {}
+
+    def executar():
+        if operacao == "juntar":
+            return pdfs.juntar(paj_norm, p.get("nomes") or [], p.get("nome") or "", p.get("tipo") or "")
+        if operacao == "repartir":
+            return pdfs.repartir(paj_norm, p.get("nome") or "", p.get("partes") or [],
+                                 "extrair" if p.get("operacao") == "extrair" else "dividir")
+        if operacao == "paginas":
+            return pdfs.editar_paginas(paj_norm, p.get("nome") or "", p.get("rotacoes") or {}, p.get("excluir") or [])
+        if operacao == "comprimir":
+            res = [pdfs.comprimir(paj_norm, n, bool(p.get("dividir", True))) for n in p.get("nomes") or []]
+            return {"resultados": res, "criados": [c for r in res for c in r["criados"]]}
+        if operacao == "reordenar":
+            return pdfs.reordenar(paj_norm, p.get("ordem") or [])
+        if operacao == "desfazer":
+            return pdfs.desfazer(paj_norm)
+        raise pdfs.ErroOperacao(f"Operação desconhecida: {operacao}")
+
+    try:
+        res = await asyncio.to_thread(executar)
+    except pdfs.ErroOperacao as e:
+        return JSONResponse({"ok": False, "erro": str(e)}, status_code=400)
+    except Exception as e:  # noqa: BLE001
+        return JSONResponse({"ok": False, "erro": f"{type(e).__name__}: {e}"[:300]}, status_code=500)
+    return JSONResponse({"ok": True, "resultado": res, **await asyncio.to_thread(_estado_arquivos, paj_norm)})
 
 
 @router.get("/api/peticao-inicial/plano/{paj_norm}")

@@ -1,0 +1,217 @@
+{# Modais de edição dos PDFs da pasta Ajuizamento — página "Conferir e Preparar
+   petição inicial" (27/11/2026). Mesmo x-data (peticaoInicialApp); estado em
+   `ed` ({tipo: 'juntar'|'paginas'|'comprimir'|'desfazer'}). Backend:
+   services/ajuizamento_pdf_service.py (originais guardados; nada é apagado). #}
+
+<!-- JUNTAR -->
+<div class="modal" :class="{'modal-open': ed.tipo === 'juntar'}">
+    <template x-if="ed.tipo === 'juntar'">
+        <div class="modal-box max-w-3xl">
+            <h3 class="font-bold text-lg mb-1">Juntar arquivos</h3>
+            <p class="text-xs text-base-content/60 mb-3">Os arquivos são unidos nesta ordem (use ▲ ▼). Os originais ficam guardados — dá para desfazer.</p>
+            <div class="rounded-lg border border-base-300 divide-y divide-base-300 mb-3">
+                <template x-for="(it, i) in ed.itens" :key="it.nome">
+                    <div class="flex items-center gap-2 px-2 py-1.5 text-xs">
+                        <span class="badge badge-sm badge-ghost tabular-nums" x-text="i + 1"></span>
+                        <span class="font-mono flex-1 truncate" :title="it.nome" x-text="it.nome"></span>
+                        <span class="text-base-content/50 whitespace-nowrap" x-text="it.tipo || '—'"></span>
+                        <span class="text-base-content/50 whitespace-nowrap tabular-nums" x-text="kb(it.tamanho)"></span>
+                        <button type="button" class="btn btn-ghost btn-xs px-1" :disabled="i === 0" @click="moverItemJuntar(i, -1)">▲</button>
+                        <button type="button" class="btn btn-ghost btn-xs px-1" :disabled="i === ed.itens.length - 1" @click="moverItemJuntar(i, 1)">▼</button>
+                    </div>
+                </template>
+            </div>
+            <div class="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2 text-sm">
+                <label class="text-xs text-base-content/70">Nome do arquivo único</label>
+                <input type="text" class="input input-bordered input-sm font-mono text-xs" x-model="ed.nome">
+                <label class="text-xs text-base-content/70">Tipo no eproc</label>
+                <select class="select select-bordered select-sm" x-model="ed.tipoEproc">
+                    <option value="">— escolha o tipo —</option>
+                    <template x-for="t in tiposJuntar()" :key="t"><option :value="t" x-text="t" :selected="t === ed.tipoEproc"></option></template>
+                </select>
+            </div>
+            <div class="text-xs text-warning mt-2" x-show="ed.itens.reduce((s, x) => s + x.tamanho, 0) > limiteBytes">
+                O arquivo único deve passar de 9 MB — depois de juntar, use Comprimir.
+            </div>
+            <div class="modal-action">
+                <button type="button" class="btn btn-sm btn-ghost" @click="fecharEd()" :disabled="opRodando">Cancelar</button>
+                <button type="button" class="btn btn-sm btn-primary" @click="confirmarJuntar()" :disabled="opRodando || !(ed.nome || '').trim()">
+                    <span :class="opRodando ? '' : 'hidden'" class="loading loading-spinner loading-xs"></span> Juntar <span x-text="ed.itens.length"></span> arquivos
+                </button>
+            </div>
+        </div>
+    </template>
+    <div class="modal-backdrop" @click="fecharEd()"></div>
+</div>
+
+<!-- PÁGINAS: dividir / extrair / girar-excluir -->
+<div class="modal" :class="{'modal-open': ed.tipo === 'paginas'}">
+    <template x-if="ed.tipo === 'paginas'">
+        <div class="modal-box w-11/12 max-w-7xl p-0 flex flex-col" style="max-height: 92vh">
+            <div class="px-5 py-3 border-b border-base-300 bg-base-200 flex items-center gap-3 flex-wrap">
+                <div class="min-w-0 flex-1">
+                    <h3 class="font-bold">Páginas do documento</h3>
+                    <div class="font-mono text-xs truncate text-base-content/70" :title="ed.nome" x-text="ed.nome + ' · ' + ed.n + ' página(s)'"></div>
+                </div>
+                <div class="join">
+                    <button type="button" class="btn btn-sm join-item" :class="ed.modo === 'dividir' ? 'btn-primary' : ''" @click="ed.modo = 'dividir'">Dividir</button>
+                    <button type="button" class="btn btn-sm join-item" :class="ed.modo === 'extrair' ? 'btn-primary' : ''" @click="ed.modo = 'extrair'">Extrair páginas</button>
+                    <button type="button" class="btn btn-sm join-item" :class="ed.modo === 'girar' ? 'btn-primary' : ''" @click="ed.modo = 'girar'">Girar/excluir páginas</button>
+                </div>
+                <button type="button" class="btn btn-sm btn-circle btn-ghost" @click="fecharEd()" :disabled="opRodando">✕</button>
+            </div>
+
+            <div class="px-5 py-2 text-xs text-base-content/70 border-b border-base-300">
+                <span x-show="ed.modo === 'dividir'">Clique em <b>✂ cortar aqui</b> abaixo da página que encerra cada parte. Depois dê nome e tipo a cada parte.</span>
+                <span x-show="ed.modo === 'extrair'">Clique nas páginas que vão para um <b>arquivo novo</b>. As demais continuam no arquivo atual, com o mesmo nome e tipo.</span>
+                <span x-show="ed.modo === 'girar'">Use ⟲ ⟳ para girar e clique na página (ou em 🗑) para marcá-la para exclusão.</span>
+                · 🔍 amplia a página.
+            </div>
+
+            <div class="flex-1 overflow-y-auto px-5 py-4">
+                <div class="grid gap-3" style="grid-template-columns: repeat(auto-fill, minmax(150px, 1fr))">
+                    <template x-for="i in paginasLista()" :key="i">
+                        <div class="flex flex-col items-center gap-1">
+                            <div class="relative rounded-md border-2 bg-white overflow-hidden flex items-center justify-center cursor-pointer"
+                                 style="width: 150px; height: 200px"
+                                 :class="{
+                                    'border-primary ring-2 ring-primary': ed.modo === 'extrair' && ed.sel.includes(i),
+                                    'border-error opacity-40': ed.modo === 'girar' && ed.del.includes(i),
+                                    'border-base-300': !((ed.modo === 'extrair' && ed.sel.includes(i)) || (ed.modo === 'girar' && ed.del.includes(i)))
+                                 }"
+                                 @click="ed.modo === 'dividir' ? (ed.ampliada = i) : toggleSel(i)">
+                                <img :src="miniUrl(i)" loading="lazy" class="max-w-full max-h-full transition-transform"
+                                     :style="ed.modo === 'girar' && ed.rot[i] ? 'transform: rotate(' + ed.rot[i] + 'deg)' : ''">
+                                <span class="absolute top-1 left-1 badge badge-xs badge-neutral tabular-nums" x-text="i + 1"></span>
+                                <span x-show="ed.modo === 'dividir'" class="absolute top-1 right-1 badge badge-xs badge-primary" x-text="'parte ' + parteDaPagina(i)"></span>
+                                <span x-show="ed.modo === 'extrair' && ed.sel.includes(i)" class="absolute top-1 right-1 badge badge-xs badge-primary">novo</span>
+                                <span x-show="ed.modo === 'girar' && ed.del.includes(i)" class="absolute inset-0 flex items-center justify-center text-error text-5xl font-bold">✕</span>
+                                <button type="button" class="absolute bottom-1 right-1 btn btn-xs btn-circle" @click.stop="ed.ampliada = i" title="Ampliar">🔍</button>
+                            </div>
+                            <template x-if="ed.modo === 'dividir' && i < ed.n - 1">
+                                <button type="button" class="btn btn-xs w-full" :class="ed.cortes.includes(i) ? 'btn-error' : 'btn-ghost border-dashed border-base-300'"
+                                        @click="toggleCorte(i)" x-text="ed.cortes.includes(i) ? '✂ corte aqui (desfazer)' : '✂ cortar aqui'"></button>
+                            </template>
+                            <template x-if="ed.modo === 'girar'">
+                                <div class="flex gap-1">
+                                    <button type="button" class="btn btn-xs" @click="girar(i, -90)" title="Girar à esquerda">⟲</button>
+                                    <button type="button" class="btn btn-xs" @click="girar(i, 90)" title="Girar à direita">⟳</button>
+                                    <button type="button" class="btn btn-xs" :class="ed.del.includes(i) ? 'btn-error' : ''" @click="toggleSel(i)" title="Excluir esta página">🗑</button>
+                                </div>
+                            </template>
+                        </div>
+                    </template>
+                </div>
+            </div>
+
+            <!-- configuração do resultado -->
+            <div class="border-t border-base-300 bg-base-200 px-5 py-3 max-h-64 overflow-y-auto">
+                <template x-if="ed.modo === 'dividir'">
+                    <div class="flex flex-col gap-1.5">
+                        <div class="text-xs text-base-content/60" x-show="!ed.cortes.length">Nenhum corte marcado ainda.</div>
+                        <template x-for="p in (ed.cortes.length ? partesDividir() : [])" :key="p.i">
+                            <div class="grid grid-cols-[5.5rem_1fr_16rem] items-center gap-2">
+                                <span class="text-xs whitespace-nowrap" x-text="'Parte ' + p.i + ': p. ' + (p.ini + 1) + (p.fim > p.ini ? '–' + (p.fim + 1) : '')"></span>
+                                <input type="text" class="input input-bordered input-xs font-mono" :value="p.nome" @input="ed.nomesPartes[p.i] = $event.target.value">
+                                <select class="select select-bordered select-xs" @change="ed.tiposPartes[p.i] = $event.target.value">
+                                    <option value="">— tipo no eproc —</option>
+                                    <template x-for="t in tiposTodos" :key="t"><option :value="t" x-text="t" :selected="t === p.tipo"></option></template>
+                                </select>
+                            </div>
+                        </template>
+                    </div>
+                </template>
+                <template x-if="ed.modo === 'extrair'">
+                    <div class="flex flex-col gap-1.5">
+                        <div class="text-xs" x-text="ed.sel.length ? ed.sel.length + ' página(s) vão para o arquivo novo; ' + (ed.n - ed.sel.length) + ' ficam em ' + ed.nome : 'Nenhuma página marcada.'"></div>
+                        <div class="grid grid-cols-[auto_1fr_16rem] items-center gap-2">
+                            <span class="text-xs">Arquivo novo</span>
+                            <input type="text" class="input input-bordered input-xs font-mono" x-model="ed.novoNome">
+                            <select class="select select-bordered select-xs" x-model="ed.novoTipo">
+                                <option value="">— tipo no eproc —</option>
+                                <template x-for="t in tiposTodos" :key="t"><option :value="t" x-text="t"></option></template>
+                            </select>
+                        </div>
+                        <div class="text-xs text-error" x-show="ed.sel.length && ed.sel.length >= ed.n">Não dá para extrair todas as páginas — deixe ao menos uma no arquivo atual.</div>
+                    </div>
+                </template>
+                <template x-if="ed.modo === 'girar'">
+                    <div class="text-xs" x-text="(Object.values(ed.rot).filter((g) => g % 360).length) + ' página(s) girada(s) · ' + ed.del.length + ' página(s) a excluir'"></div>
+                </template>
+                <div class="flex justify-end gap-2 mt-3">
+                    <button type="button" class="btn btn-sm btn-ghost" @click="fecharEd()" :disabled="opRodando">Cancelar</button>
+                    <button type="button" class="btn btn-sm btn-primary" @click="confirmarPaginas()" :disabled="opRodando || !podeConfirmarPaginas()">
+                        <span :class="opRodando ? '' : 'hidden'" class="loading loading-spinner loading-xs"></span>
+                        <span x-text="ed.modo === 'dividir' ? 'Dividir em ' + (ed.cortes.length + 1) + ' partes' : ed.modo === 'extrair' ? 'Extrair páginas' : 'Aplicar'"></span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- página ampliada -->
+            <div x-show="ed.ampliada !== null" class="fixed inset-0 z-[60] bg-black/70 flex items-center justify-center p-6" @click="ed.ampliada = null">
+                <template x-if="ed.ampliada !== null">
+                    <div class="relative max-h-full" @click.stop>
+                        <img :src="miniUrl(ed.ampliada, 900)"
+                             class="bg-white rounded shadow-xl" style="max-height: 85vh; max-width: 90vw; width: auto"
+                             :style="ed.modo === 'girar' && ed.rot[ed.ampliada] ? 'transform: rotate(' + ed.rot[ed.ampliada] + 'deg)' : ''">
+                        <div class="absolute -top-9 left-0 right-0 flex justify-between items-center text-white text-sm">
+                            <button type="button" class="btn btn-xs" :disabled="ed.ampliada <= 0" @click="ed.ampliada--">◀ Anterior</button>
+                            <span x-text="'Página ' + (ed.ampliada + 1) + ' de ' + ed.n"></span>
+                            <button type="button" class="btn btn-xs" :disabled="ed.ampliada >= ed.n - 1" @click="ed.ampliada++">Próxima ▶</button>
+                            <button type="button" class="btn btn-xs btn-circle" @click="ed.ampliada = null">✕</button>
+                        </div>
+                    </div>
+                </template>
+            </div>
+        </div>
+    </template>
+    <div class="modal-backdrop" @click="fecharEd()"></div>
+</div>
+
+<!-- COMPRIMIR -->
+<div class="modal" :class="{'modal-open': ed.tipo === 'comprimir'}">
+    <template x-if="ed.tipo === 'comprimir'">
+        <div class="modal-box max-w-2xl">
+            <h3 class="font-bold text-lg mb-1">Comprimir arquivos</h3>
+            <p class="text-xs text-base-content/60 mb-3">Recomprime as imagens (150 dpi, qualidade 60) e tira metadados. Os originais ficam guardados — dá para desfazer.</p>
+            <div class="rounded-lg border border-base-300 divide-y divide-base-300 mb-3">
+                <template x-for="it in ed.itens" :key="it.nome">
+                    <div class="flex items-center gap-2 px-2 py-1.5 text-xs">
+                        <span class="font-mono flex-1 truncate" :title="it.nome" x-text="it.nome"></span>
+                        <span class="tabular-nums whitespace-nowrap" :class="it.tamanho > limiteBytes ? 'text-error font-semibold' : 'text-base-content/60'" x-text="kb(it.tamanho)"></span>
+                    </div>
+                </template>
+            </div>
+            <label class="flex items-center gap-2 text-sm cursor-pointer">
+                <input type="checkbox" class="checkbox checkbox-sm" x-model="ed.dividir">
+                Se ainda passar de 9 MB, dividir em partes (numeradas como .1, .2…)
+            </label>
+            <div class="modal-action">
+                <button type="button" class="btn btn-sm btn-ghost" @click="fecharEd()" :disabled="opRodando">Cancelar</button>
+                <button type="button" class="btn btn-sm btn-primary" @click="confirmarComprimir()" :disabled="opRodando">
+                    <span :class="opRodando ? '' : 'hidden'" class="loading loading-spinner loading-xs"></span>
+                    <span x-text="opRodando ? 'Comprimindo… (pode levar um minuto)' : 'Comprimir'"></span>
+                </button>
+            </div>
+        </div>
+    </template>
+    <div class="modal-backdrop" @click="fecharEd()"></div>
+</div>
+
+<!-- DESFAZER -->
+<div class="modal" :class="{'modal-open': ed.tipo === 'desfazer'}">
+    <template x-if="ed.tipo === 'desfazer' && ultimaOp">
+        <div class="modal-box max-w-lg">
+            <h3 class="font-bold text-lg mb-2">Desfazer a última operação?</h3>
+            <div class="rounded-lg bg-base-200 px-3 py-2 text-sm" x-text="ultimaOp.descricao"></div>
+            <p class="text-xs text-base-content/60 mt-2">Os arquivos voltam a ser como antes dela, inclusive tipos e exclusões. Os arquivos criados pela operação ficam guardados no histórico do PAJ.</p>
+            <div class="modal-action">
+                <button type="button" class="btn btn-sm btn-ghost" @click="fecharEd()" :disabled="opRodando">Cancelar</button>
+                <button type="button" class="btn btn-sm btn-warning" @click="confirmarDesfazer()" :disabled="opRodando">
+                    <span :class="opRodando ? '' : 'hidden'" class="loading loading-spinner loading-xs"></span> Desfazer
+                </button>
+            </div>
+        </div>
+    </template>
+    <div class="modal-backdrop" @click="fecharEd()"></div>
+</div>
