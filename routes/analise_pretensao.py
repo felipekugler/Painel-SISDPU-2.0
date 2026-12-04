@@ -17,7 +17,9 @@ async def analise_pretensao_start(tipo: str, paj_norm: PajNorm, payload: dict = 
     na instrução real mandada pra IA (ver
     analise_pretensao_service._montar_instrucao_diagnostico)."""
     orientacao = (payload.get("orientacao") or "").strip()
-    result = analise_pretensao_service.iniciar(paj_norm, tipo, orientacao=orientacao)
+    # "Já redigir a petição inicial" (menu Analisar, 04/12/2026)
+    redigir = bool(payload.get("redigir_inicial"))
+    result = analise_pretensao_service.iniciar(paj_norm, tipo, orientacao=orientacao, redigir_inicial=redigir)
     return JSONResponse(result, status_code=200 if result.get("ok") else 400)
 
 

@@ -542,7 +542,8 @@ _INSTRUCAO_IDIOMA = (
 
 
 def _montar_instrucao_diagnostico(
-    paj_norm: str, skill_slug: str, prompt_max: str, orientacao: str = ""
+    paj_norm: str, skill_slug: str, prompt_max: str, orientacao: str = "",
+    redigir_inicial: bool = False,
 ) -> str:
     pasta = PAJS_DIR / paj_norm
     prompt_max_limpo = prompt_max.replace(_TRAILER_GENERICO_PROMPT_MAX, "").rstrip()
@@ -576,9 +577,29 @@ def _montar_instrucao_diagnostico(
             "relatório em vez de simplesmente ignorar ou seguir cegamente.\n\n"
         )
 
+    # "Já redigir a petição inicial" (opção do menu Analisar, 04/12/2026):
+    # diagnóstico + inicial na MESMA rodada. Prevalece sobre a regra de parar
+    # no diagnóstico (da skill e da abertura genérica) — sem isso a IA seguia
+    # a skill e parava, e a inicial exigia uma 2ª mensagem.
+    bloco_redigir = ""
+    if redigir_inicial:
+        bloco_redigir = (
+            "PEDIDO EXPRESSO DO DEFENSOR NESTA RODADA — DIAGNÓSTICO + PETIÇÃO INICIAL:\n"
+            "Depois de concluir o diagnóstico (no formato da skill/desta instrução), "
+            "REDIJA NA MESMA RODADA a petição inicial completa do caso"
+            + (", seguindo a orientação diretiva acima" if orientacao else "")
+            + ". Este pedido PREVALECE sobre qualquer regra de terminar no diagnóstico "
+            "ou de só redigir peça mediante pedido posterior — o pedido é este. "
+            "Só deixe de redigir se o diagnóstico encontrar impedimento que torne a "
+            "ação manifestamente inviável; nesse caso, explique o motivo ao final do "
+            "relatório em vez de redigir. Siga as regras de pasta, pipeline/estilo e "
+            "valor da causa descritas mais abaixo.\n\n"
+        )
+
     return (
         abertura
         + bloco_orientacao
+        + bloco_redigir
         + _INSTRUCAO_IDIOMA
         + "IMPORTANTE sobre a fonte dos dados: use o CONTEXTO DO PAJ anexado abaixo "
         "(dados colados diretamente) — NÃO abra o SISDPU no navegador nem procure "
@@ -607,7 +628,7 @@ def _aguardar_conclusao(session: ChatSession, timeout: int = 1800) -> None:
         time.sleep(0.5)
 
 
-def iniciar(paj_norm: str, tipo: str, orientacao: str = "") -> dict:
+def iniciar(paj_norm: str, tipo: str, orientacao: str = "", redigir_inicial: bool = False) -> dict:
     """`orientacao` (opcional): orientação diretiva do Defensor pra balizar a
     análise (campo "Orientação diretiva para análise da IA" ao lado do
     botão "Analisar", ver paj_detail.html) — injetada na instrução real
@@ -687,7 +708,8 @@ def iniciar(paj_norm: str, tipo: str, orientacao: str = "") -> dict:
             if prompt_path.exists()
             else ""
         )
-        instrucao = _montar_instrucao_diagnostico(paj_norm, skill_slug, prompt_content, orientacao)
+        instrucao = _montar_instrucao_diagnostico(paj_norm, skill_slug, prompt_content, orientacao,
+                                                  redigir_inicial=redigir_inicial)
         if not session.start_elaboracao(instrucao):
             _persistir(paj_norm, session, tipo, existia_peticao_antes)
             return

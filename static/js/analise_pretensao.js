@@ -93,7 +93,7 @@ function analiseIaApp(pajNorm, tipoPadrao) {
             }
         },
 
-        async iniciar(tipoForcado, orientacao) {
+        async iniciar(tipoForcado, orientacao, redigirInicial) {
             const tipo = tipoForcado || this.tipo;
             if (!tipo) {
                 showToast('Nenhuma skill de diagnóstico aplicável a este PAJ', 'warning');
@@ -105,14 +105,14 @@ function analiseIaApp(pajNorm, tipoPadrao) {
             }
             this.tipo = tipo;
             this.status = 'running';
-            this.lastAction = 'iniciando diagnóstico…';
+            this.lastAction = redigirInicial ? 'iniciando diagnóstico + petição inicial…' : 'iniciando diagnóstico…';
             this.error = '';
             this.summary = '';
             try {
                 const r = await fetch('/api/analise-pretensao/' + tipo + '/start/' + this.pajNorm, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ orientacao: (orientacao || '').trim() }),
+                    body: JSON.stringify({ orientacao: (orientacao || '').trim(), redigir_inicial: !!redigirInicial }),
                 });
                 const d = await r.json();
                 if (!d.ok) {

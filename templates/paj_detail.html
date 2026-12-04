@@ -1291,7 +1291,7 @@ document.addEventListener('alpine:init', () => {
 });
 </script>
 <div class="bg-base-200 rounded-lg border border-base-300 px-4 py-3 mb-4"
-     x-data="{ orientacaoDiretiva: '' }">
+     x-data="{ orientacaoDiretiva: '', redigirInicial: false }">
     <div class="flex items-center justify-between mb-2.5">
         <div class="flex items-center gap-2">
             <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4 text-base-content/50" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -1379,6 +1379,17 @@ document.addEventListener('alpine:init', () => {
             </button>
         </div>
 
+        <!-- "Já redigir a petição inicial" (04/12/2026): marcada, a análise escolhida
+             abaixo faz o diagnóstico (com a Orientação diretiva) E redige a inicial
+             na mesma rodada — ver analise_pretensao_service._montar_instrucao_diagnostico. -->
+        <label class="flex items-center gap-2 px-3 py-1.5 mt-1 rounded-md cursor-pointer text-sm whitespace-nowrap"
+               :class="redigirInicial ? 'bg-primary/10 text-primary font-semibold' : 'hover:bg-base-200'"
+               x-show="$store.acoesIaMenu.aberto === 'analisar'" @click.stop
+               title="Marcada: a análise escolhida abaixo faz o diagnóstico seguindo a Orientação diretiva e já redige a petição inicial (salva em Peças IA), sem precisar de uma 2ª mensagem">
+            <input type="checkbox" class="checkbox checkbox-xs checkbox-primary" x-model="redigirInicial" @click.stop>
+            Já redigir a petição inicial
+        </label>
+
         <div class="px-2 pt-2 pb-0.5 text-[10px] font-semibold uppercase tracking-wide text-base-content/40"
              x-show="$store.acoesIaMenu.aberto === 'analisar'">Análise geral</div>
 
@@ -1393,7 +1404,7 @@ document.addEventListener('alpine:init', () => {
                     @click="
                         $store.acoesIaMenu.aberto = null;
                         document.getElementById('secao-abas-paj').scrollIntoView({behavior:'smooth'});
-                        window.dispatchEvent(new CustomEvent('iniciar-analise-ia', {detail:{tipo: 'generica', orientacao: orientacaoDiretiva}}));
+                        window.dispatchEvent(new CustomEvent('iniciar-analise-ia', {detail:{tipo: 'generica', orientacao: orientacaoDiretiva, redigir: redigirInicial}}));
                     ">
                 Análise ampla (geral)
             </button>
@@ -1420,7 +1431,7 @@ document.addEventListener('alpine:init', () => {
                     @click="
                         $store.acoesIaMenu.aberto = null;
                         document.getElementById('secao-abas-paj').scrollIntoView({behavior:'smooth'});
-                        window.dispatchEvent(new CustomEvent('iniciar-analise-ia', {detail:{tipo: op.tipo, orientacao: orientacaoDiretiva}}));
+                        window.dispatchEvent(new CustomEvent('iniciar-analise-ia', {detail:{tipo: op.tipo, orientacao: orientacaoDiretiva, redigir: redigirInicial}}));
                     ">
                 <span x-text="op.label"></span>
             </button>
@@ -3084,7 +3095,7 @@ document.addEventListener('alpine:init', () => {
     <div
          x-data="analiseIaApp('{{ paj_norm }}', '{{ tipo_ia_padrao }}')"
          x-init="init()"
-         @iniciar-analise-ia.window="iniciar($event.detail && $event.detail.tipo, $event.detail && $event.detail.orientacao)">
+         @iniciar-analise-ia.window="iniciar($event.detail && $event.detail.tipo, $event.detail && $event.detail.orientacao, $event.detail && $event.detail.redigir)">
         <div class="flex items-center gap-2 px-4 py-3">
             <button type="button" class="flex items-center gap-2 flex-1 text-left" @click="aberto = !aberto">
                 <svg class="w-4 h-4 shrink-0 transition-transform text-base-content/50" :class="aberto ? 'rotate-90' : ''"
