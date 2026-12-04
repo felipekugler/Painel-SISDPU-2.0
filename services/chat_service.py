@@ -140,6 +140,18 @@ def _rodar_valor_causa(paj_norm: str) -> None:
         from services import valor_causa_service
 
         res = valor_causa_service.processar_se_pi(paj_norm)
+        if not res.get("ok") and not res.get("skip"):
+            # falhou mesmo depois da 2ª tentativa (ver processar_se_pi): fica
+            # no histórico e a página do PAJ mostra o aviso (04/12/2026)
+            with contextlib.suppress(Exception):
+                historico.registrar(
+                    paj_norm,
+                    "valor_causa",
+                    status="error",
+                    resumo=("Valor da causa NÃO calculado — a petição ficou com o marcador "
+                            "{{VALOR_CAUSA}}. Use Cálculos › Calcular Valor da Causa. Erro: "
+                            + str(res.get("erro") or "?"))[:400],
+                )
         if res.get("ok") and not res.get("skip"):
             with contextlib.suppress(Exception):
                 historico.registrar(

@@ -42,6 +42,15 @@ _PLACEHOLDER = "{{VALOR_CAUSA}}"
 _JSON_SKILL = "valor_causa.json"          # emitido pela skill (parâmetros)
 _JSON_RESULT = "valor_causa_result.json"  # gravado pelo painel (resultado)
 _RUNNER = Path(__file__).parent / "valor_causa_runner.py"
+# Falha do cálculo AUTOMÁTICO ainda não resolvida (04/12/2026): gravada em
+# "Peças IA" depois da 2ª tentativa; a página do PAJ mostra o aviso enquanto
+# ela existir (some quando um cálculo der certo).
+_JSON_FALHA = "valor_causa_falha.json"
+_ESPERA_NOVA_TENTATIVA = 20  # s — o Word costuma liberar nesse intervalo
+
+import logging as _logging
+
+_log = _logging.getLogger("valor_causa")
 
 # Pretensões assistenciais (BPC/LOAS) -> IPCA-E, sem 13º, valor = salário mínimo.
 # Qualquer outra pretensão previdenciária -> INPC, com 13º.
@@ -527,6 +536,10 @@ def processar(paj_norm: str, params: dict | None = None, injetar_na_peticao: boo
         (pasta_pi / _JSON_RESULT).write_text(
             json.dumps(resultado, ensure_ascii=False, indent=2), encoding="utf-8"
         )
+    # cálculo deu certo (automático ou pelo botão manual) → some o aviso de falha
+    for p in {pasta_pi, pasta_saida}:
+        with contextlib.suppress(Exception):
+            (p / _JSON_FALHA).unlink(missing_ok=True)
     return resultado
 
 
@@ -546,4 +559,47 @@ def processar_se_pi(paj_norm: str) -> dict:
         rj = pasta / _JSON_RESULT
         if rj.exists() and rj.stat().st_mtime >= pj.stat().st_mtime:
             return {"ok": True, "skip": "já processado"}
-    return processar(paj_norm)
+    # Falha passageira (ex.: o Word recusou a conversão para PDF no instante —
+    # caso real do PAJ 2026/029-03604, 04/12/2026, em que o cálculo parou no
+    # meio sem avisar): tenta de novo uma vez antes de desistir.
+    res = processar(paj_norm)
+    if not res.get("ok") and not res.get("skip"):
+        _log.warning("valor da causa de %s falhou (%s) — nova tentativa em %ss",
+                     paj_norm, res.get("erro"), _ESPERA_NOVA_TENTATIVA)
+        _limpar_temporarios(pasta)
+        import time as _time
+        _time.sleep(_ESPERA_NOVA_TENTATIVA)
+        res = processar(paj_norm)
+    if res.get("ok"):
+        with contextlib.suppress(Exception):
+            (pasta / _JSON_FALHA).unlink(missing_ok=True)
+    elif not res.get("skip"):
+        _log.error("valor da causa de %s falhou de novo: %s", paj_norm, res.get("erro"))
+        _limpar_temporarios(pasta)
+        with contextlib.suppress(Exception):
+            (pasta / _JSON_FALHA).write_text(json.dumps({
+                "erro": res.get("erro") or "falha sem detalhe",
+                "quando": _dt.datetime.now().isoformat(timespec="minutes"),
+            }, ensure_ascii=False, indent=1), encoding="utf-8")
+    return res
+
+
+def ler_falha(paj_norm: str) -> dict | None:
+    """Falha do cálculo automático ainda não resolvida (aviso na página do PAJ)."""
+    with contextlib.suppress(Exception):
+        achado = _localizar_params(PAJS_DIR / paj_norm)
+        if achado:
+            arq = achado[1] / _JSON_FALHA
+            if arq.exists():
+                return json.loads(arq.read_text(encoding="utf-8"))
+    return None
+
+
+def _limpar_temporarios(pasta: Path) -> None:
+    """O cálculo que para no meio deixa `CALC VALOR DA CAUSA…_tmp.docx` na pasta
+    — vai para a Lixeira (nunca apagado direto)."""
+    with contextlib.suppress(Exception):
+        sobras = [p for p in pasta.glob("CALC VALOR DA CAUSA*_tmp.docx") if p.is_file()]
+        if sobras:
+            from services import exclusao_suave
+            exclusao_suave.apagar_arquivos(sobras, origem="valor da causa: temporário de cálculo interrompido")

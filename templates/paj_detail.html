@@ -3032,6 +3032,18 @@ document.addEventListener('alpine:init', () => {
             </button>
     </div>
     <div x-show="aberto" x-cloak class="px-4 pb-4">
+        {% if dados.valor_causa_falha %}
+        {# Cálculo automático do valor da causa falhou 2 vezes (04/12/2026) — ver
+           valor_causa_service.processar_se_pi. Some quando um cálculo der certo. #}
+        <div class="alert alert-warning text-sm py-2 mb-3">
+            <div>
+                <div class="font-semibold">O valor da causa não foi calculado automaticamente.</div>
+                <div class="text-xs">A petição inicial ficou com o marcador <code>{{ '{{VALOR_CAUSA}}' }}</code> no lugar do valor.
+                    Use <b>Cálculos › Calcular Valor da Causa</b> para gerar o cálculo (não altera a petição).
+                    <span class="text-base-content/60">Erro em {{ dados.valor_causa_falha.quando | replace('T', ' ') }}: {{ dados.valor_causa_falha.erro }}</span></div>
+            </div>
+        </div>
+        {% endif %}
         {% if dados.pecas_judiciais %}
         <div class="overflow-x-auto rounded-lg border border-base-300">
             <table class="table table-sm">

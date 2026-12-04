@@ -548,6 +548,16 @@ def buscar_chave_por_processo(numero_processo: str) -> dict | None:
     return None
 
 
+def _valor_causa_falha(paj_norm: str) -> dict | None:
+    """Falha não resolvida do cálculo automático do valor da causa (aviso na
+    seção "Peças jurídicas geradas com IA") — ver valor_causa_service."""
+    try:
+        from services import valor_causa_service
+        return valor_causa_service.ler_falha(paj_norm)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def ler_paj(paj_norm: str) -> dict | None:
     """Retorna dados completos de um PAJ."""
     pasta = PAJS_DIR / paj_norm
@@ -739,6 +749,7 @@ def ler_paj(paj_norm: str) -> dict | None:
         "tem_peticao_inicial": _tem_peticao,
         "tem_pasta_ajuizamento": _tem_ajuizamento,
         "inicial_ajuizada": _inicial_ajuizada,
+        "valor_causa_falha": _valor_causa_falha(paj_norm),
         "lembretes": lembretes_service.ler_lembretes_pasta(pasta),
         "pasta": str(pasta),
     }
