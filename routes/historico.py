@@ -36,8 +36,9 @@ async def pagina_analises_iniciais(request: Request):
 def _com_etapa(registros: list[dict]) -> list[dict]:
     """Coluna "Etapa" das tabelas (16/10/2026) — mesma etapa da caixa de entrada
     e da página do PAJ (services/etapa_paj_service), calculada uma vez por PAJ."""
-    from services import etapa_paj_service
+    from services import etapa_paj_service, lembretes_service
     cache: dict[str, dict] = {}
+    lembretes: dict[str, list] = {}
     for r in registros:
         pn = r.get("paj_norm") or ""
         if pn and pn not in cache:
@@ -46,7 +47,15 @@ def _com_etapa(registros: list[dict]) -> list[dict]:
                 cache[pn] = {k: e[k] for k in ("chave", "rotulo", "cor_fundo", "cor_texto", "icone", "arquivado")}
             except Exception:  # noqa: BLE001
                 cache[pn] = {}
+            # Lembretes do PAJ (04/12/2026) — ícone com balão ao lado do nº do
+            # PAJ, igual à caixa de entrada (mesmo formato de paj_service).
+            try:
+                lembretes[pn] = [{"texto": l.get("descricao", ""), "cor": l.get("cor", "amarelo")}
+                                 for l in lembretes_service.listar_lembretes(pn)]
+            except Exception:  # noqa: BLE001
+                lembretes[pn] = []
         r["etapa"] = cache.get(pn) or {}
+        r["lembrete_itens"] = lembretes.get(pn) or []
     return registros
 
 

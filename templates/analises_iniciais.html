@@ -72,6 +72,13 @@
                                             title="Escolher onde abrir o PAJ"
                                             @click.stop="abrirMenuPaj(r.paj_norm, r.paj, $el)"
                                             x-text="r.paj"></button>
+                                    <template x-if="(r.lembrete_itens || []).length">
+                                        <svg class="lembrete-icon inline-block shrink-0 ml-1" width="15" height="15" viewBox="0 0 16 16"
+                                             @mouseenter="mostrarLembrete($event, r)" @mouseleave="lembreteTip.show = false">
+                                            <path d="M2 1.6h12A1.5 1.5 0 0 1 15.5 3.1v6.3A1.5 1.5 0 0 1 14 10.9H6.4L3.3 13.7v-2.8H2A1.5 1.5 0 0 1 .5 9.4V3.1A1.5 1.5 0 0 1 2 1.6z"
+                                                  fill="#fcfec4" stroke="#7c7a7c" stroke-width="1" stroke-linejoin="round"/>
+                                        </svg>
+                                    </template>
                                 </td>
                                 <td class="text-sm" x-text="r.assistido || '—'"></td>
                                 <td class="text-sm" x-text="r.assunto || '—'"></td>
@@ -156,6 +163,13 @@
                                             title="Escolher onde abrir o PAJ"
                                             @click.stop="abrirMenuPaj(r.paj_norm, r.paj, $el)"
                                             x-text="r.paj"></button>
+                                    <template x-if="(r.lembrete_itens || []).length">
+                                        <svg class="lembrete-icon inline-block shrink-0 ml-1" width="15" height="15" viewBox="0 0 16 16"
+                                             @mouseenter="mostrarLembrete($event, r)" @mouseleave="lembreteTip.show = false">
+                                            <path d="M2 1.6h12A1.5 1.5 0 0 1 15.5 3.1v6.3A1.5 1.5 0 0 1 14 10.9H6.4L3.3 13.7v-2.8H2A1.5 1.5 0 0 1 .5 9.4V3.1A1.5 1.5 0 0 1 2 1.6z"
+                                                  fill="#fcfec4" stroke="#7c7a7c" stroke-width="1" stroke-linejoin="round"/>
+                                        </svg>
+                                    </template>
                                 </td>
                                 <td class="text-sm" x-text="r.assistido || '—'"></td>
                                 <td class="text-sm" x-text="r.assunto || '—'"></td>
@@ -262,6 +276,13 @@
                                             title="Escolher onde abrir o PAJ"
                                             @click.stop="abrirMenuPaj(r.paj_norm, r.paj, $el)"
                                             x-text="r.paj"></button>
+                                    <template x-if="(r.lembrete_itens || []).length">
+                                        <svg class="lembrete-icon inline-block shrink-0 ml-1" width="15" height="15" viewBox="0 0 16 16"
+                                             @mouseenter="mostrarLembrete($event, r)" @mouseleave="lembreteTip.show = false">
+                                            <path d="M2 1.6h12A1.5 1.5 0 0 1 15.5 3.1v6.3A1.5 1.5 0 0 1 14 10.9H6.4L3.3 13.7v-2.8H2A1.5 1.5 0 0 1 .5 9.4V3.1A1.5 1.5 0 0 1 2 1.6z"
+                                                  fill="#fcfec4" stroke="#7c7a7c" stroke-width="1" stroke-linejoin="round"/>
+                                        </svg>
+                                    </template>
                                 </td>
                                 <td class="text-sm" x-text="r.assistido || '—'"></td>
                                 <td class="text-sm" x-text="r.assunto || '—'"></td>
@@ -328,7 +349,35 @@
             {{ itens_minimenu_paj('menuAbertoPaj', 'menuAbertoPajLabel', after='menuAbertoPaj = null') }}
         </ul>
     </template>
+
+    <!-- Balão do Lembrete (post-it estilo e-proc) — igual ao da caixa de entrada
+         (dashboard.html): todos os lembretes do PAJ ao passar o mouse no ícone. -->
+    <template x-teleport="body">
+        <div class="lembrete-pop" x-show="lembreteTip.show" x-cloak
+             :style="`left:${lembreteTip.x}px; top:${lembreteTip.y}px`">
+            <table><tbody>
+                <template x-for="(it, i) in lembreteTip.itens" :key="i">
+                    <tr><td><span class="cor-chip" :style="'background-color:' + it.cor_hex"></span></td><td x-text="it.texto"></td></tr>
+                </template>
+            </tbody></table>
+        </div>
+    </template>
 </div>
+
+<style>
+  /* Ícone e balão do Lembrete — mesmos estilos da caixa de entrada (dashboard.html). */
+  .lembrete-icon { cursor: help; vertical-align: middle; }
+  .lembrete-icon:hover { filter: brightness(0.93); }
+  .lembrete-pop { position: fixed; z-index: 1000; background: #fcf8db; border: 1px solid rgba(0,0,0,0.2);
+                  border-radius: 3px; box-shadow: 0 10px 20px rgba(0,0,0,0.19), 0 6px 6px rgba(0,0,0,0.23);
+                  font-family: Roboto, 'Segoe UI', sans-serif; font-size: 11px; color: #000; max-width: 24rem;
+                  pointer-events: none; }
+  .lembrete-pop table { border-collapse: collapse; }
+  .lembrete-pop td { padding: 3px 7px; vertical-align: top; }
+  .lembrete-pop td:first-child { width: 0.9rem; padding-right: 0; }
+  .lembrete-pop .cor-chip { display: inline-block; width: 0.65rem; height: 0.65rem; border-radius: 2px; border: 1px solid rgba(0,0,0,0.25); }
+  .lembrete-pop tr:nth-of-type(even) { background: rgba(0,0,0,0.05); }
+</style>
 
 <script>
 function analisesIniciaisPage() {
@@ -339,6 +388,22 @@ function analisesIniciaisPage() {
         menuAbertoPajLabel: '',
         posMenu: { top: 0, left: 0 },
         _pollTimer: null,
+        lembreteTip: { show: false, x: 0, y: 0, itens: [] },
+
+        // Lembretes — mesmo ícone/balão da caixa de entrada (dashboard.html).
+        // Cores fixas: services/lembretes_service.py.
+        corLembreteHex(nome) {
+            const mapa = { amarelo: '#efef8f', azul: '#87adcd', laranja: '#f5b574', verde: '#a7eda7', vermelho: '#db8080' };
+            return mapa[nome] || '#efef8f';
+        },
+        mostrarLembrete(ev, r) {
+            const ret = ev.currentTarget.getBoundingClientRect();
+            let x = ret.left, y = ret.bottom + 6;
+            const limite = window.innerWidth - 400;
+            if (x > limite) x = Math.max(8, limite);
+            const itens = (r.lembrete_itens || []).map((it) => ({ texto: it.texto, cor_hex: this.corLembreteHex(it.cor) }));
+            this.lembreteTip = { show: true, x, y, itens };
+        },
 
         get peticoes() {
             return this.registros.filter(r => (r.atividade || '').indexOf('Petição Inicial') !== -1);
