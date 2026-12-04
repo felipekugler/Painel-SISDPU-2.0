@@ -1379,17 +1379,6 @@ document.addEventListener('alpine:init', () => {
             </button>
         </div>
 
-        <!-- "Já redigir a petição inicial" (04/12/2026): marcada, a análise escolhida
-             abaixo faz o diagnóstico (com a Orientação diretiva) E redige a inicial
-             na mesma rodada — ver analise_pretensao_service._montar_instrucao_diagnostico. -->
-        <label class="flex items-center gap-2 px-3 py-1.5 mt-1 rounded-md cursor-pointer text-sm whitespace-nowrap"
-               :class="redigirInicial ? 'bg-primary/10 text-primary font-semibold' : 'hover:bg-base-200'"
-               x-show="$store.acoesIaMenu.aberto === 'analisar'" @click.stop
-               title="Marcada: a análise escolhida abaixo faz o diagnóstico seguindo a Orientação diretiva e já redige a petição inicial (salva em Peças IA), sem precisar de uma 2ª mensagem">
-            <input type="checkbox" class="checkbox checkbox-xs checkbox-primary" x-model="redigirInicial" @click.stop>
-            Já redigir a petição inicial
-        </label>
-
         <div class="px-2 pt-2 pb-0.5 text-[10px] font-semibold uppercase tracking-wide text-base-content/40"
              x-show="$store.acoesIaMenu.aberto === 'analisar'">Análise geral</div>
 
@@ -1436,6 +1425,22 @@ document.addEventListener('alpine:init', () => {
                 <span x-text="op.label"></span>
             </button>
         </template>
+
+        <!-- "Já redigir a petição inicial" (04/12/2026; no fim da lista, separada e
+             destacada a pedido do Defensor): marcada, a análise escolhida acima faz o
+             diagnóstico (com a Orientação diretiva) E redige a inicial na mesma
+             rodada — ver analise_pretensao_service._montar_instrucao_diagnostico. -->
+        <div class="mx-1 mt-2 mb-1 pt-2 border-t border-base-300" x-show="$store.acoesIaMenu.aberto === 'analisar'" @click.stop>
+            <label class="flex items-start gap-2 px-3 py-2 rounded-lg border-2 cursor-pointer text-sm"
+                   :class="redigirInicial ? 'border-primary bg-primary/15 text-primary' : 'border-dashed border-primary/50 bg-primary/5 hover:bg-primary/10'"
+                   title="Marcada: a análise escolhida acima faz o diagnóstico seguindo a Orientação diretiva e já redige a petição inicial (salva em Peças IA), sem precisar de uma 2ª mensagem">
+                <input type="checkbox" class="checkbox checkbox-sm checkbox-primary mt-0.5" x-model="redigirInicial" @click.stop>
+                <span class="flex flex-col leading-tight">
+                    <span class="font-semibold">Já redigir a petição inicial</span>
+                    <span class="text-[11px] font-normal text-base-content/60">marque antes de escolher a análise acima</span>
+                </span>
+            </label>
+        </div>
 
         <!-- Minutar Despacho (30/10/2026, pedido do usuário) — mesmos moldes
              de "Minutar Petição"/"Minutar Ofício", com 2 subitens que abrem o
