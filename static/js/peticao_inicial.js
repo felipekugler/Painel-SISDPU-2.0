@@ -69,6 +69,7 @@ function peticaoInicialApp(pajNorm, pajLabel, modoPagina = false) {
                     const s = JSON.parse(salvo);
                     // nº + chave já estão no card — não repete no log (registros antigos traziam)
                     this.resultado = s.resultado;
+                    this.passos = s.passos || [];
                     this.posLog = (s.posLog || []).filter((l) => !/^Processo distribu[íi]do:/.test(l.msg || ''));
                     this.posLog.push({ ok: true, msg: 'Movimentação "Petição inicial" executada no SISDPU (ver Histórico/Movimentações).' });
                     this.fase = 'fim'; this.aberto = true;
@@ -596,7 +597,9 @@ function peticaoInicialApp(pajNorm, pajLabel, modoPagina = false) {
             const { c, fase, grupo, r } = prep;
             this.posLog.push({ ok: null, msg: 'Lançando a movimentação "' + fase + '" no SISDPU (tramita para ' + grupo + ')… '
                                                + 'Aguardando o limite de gravação do SIS 2 quando preciso (até 1 min).' });
-            try { sessionStorage.setItem(CHAVE_FIM, JSON.stringify({ resultado: r, posLog: this.posLog.filter((x) => x.ok !== null) })); } catch (e) {}
+            // passos da preparação vão junto: o registro "O que foi preenchido no e-proc" continua
+            // disponível depois do recarregamento que o console do SISDPU faz ao terminar (04/12/2026)
+            try { sessionStorage.setItem(CHAVE_FIM, JSON.stringify({ resultado: r, posLog: this.posLog.filter((x) => x.ok !== null), passos: this.passos })); } catch (e) {}
             this.aberto = false;  // deixa o modal de execução do SISDPU visível
             await c.executar(true);
             // executar() só DISPARA o SSE — espera a execução de fato terminar.

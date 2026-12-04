@@ -584,7 +584,7 @@
                         </ul>
                     </template>
 
-                    <details class="text-xs" :open="fase === 'preparado'">
+                    <details class="text-xs" :open="fase === 'preparado'" x-show="passos.length">
                         <summary class="cursor-pointer text-base-content/60">O que foi preenchido no e-proc</summary>
                         <ul class="mt-1 flex flex-col gap-0.5">
                             <template x-for="(p, i) in passos" :key="i">
