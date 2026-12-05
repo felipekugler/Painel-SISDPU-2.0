@@ -149,6 +149,27 @@ async def preparar(paj_norm: PajNorm, payload: dict = Body(...)):
     return JSONResponse(res)
 
 
+@router.get("/api/peticao-inicial/retomavel")
+async def retomavel():
+    """Há preparação interrompida que dá para retomar? (só olha as abas do e-proc)"""
+    try:
+        return JSONResponse(await eproc_peticao_inicial.preparacao_interrompida())
+    except Exception as e:  # noqa: BLE001
+        return JSONResponse({"retomavel": False, "erro": str(e)[:200]})
+
+
+@router.post("/api/peticao-inicial/retomar/{paj_norm}")
+async def retomar(paj_norm: PajNorm, payload: dict = Body(...)):
+    """Continua a preparação na aba do e-proc que parou (das Partes em diante,
+    05/12/2026). Body: {"dados": {...}} — os mesmos dados do modal. Para antes
+    de Finalizar, como o preparar."""
+    dados = payload.get("dados") or {}
+    if not (dados.get("autor") or {}).get("cpf"):
+        return JSONResponse({"ok": False, "erro": "Campos obrigatórios vazios: CPF do autor."}, status_code=400)
+    res = await eproc_peticao_inicial.retomar({"dados": dados})
+    return JSONResponse(res)
+
+
 @router.post("/api/peticao-inicial/ajuizar/{paj_norm}")
 async def ajuizar(paj_norm: PajNorm, payload: dict = Body(default={})):
     """DISTRIBUI o processo (Finalizar + Confirmar ajuizamento) — irreversível;

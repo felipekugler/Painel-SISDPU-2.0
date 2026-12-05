@@ -46,7 +46,21 @@
             </div>
             <div class="px-6 py-4">
 
-            <div x-show="erro" class="alert alert-error text-sm mb-3"><span x-text="erro"></span></div>
+            <div x-show="erro" class="alert alert-error text-sm mb-3 flex items-center justify-between gap-3">
+                <span x-text="erro"></span>
+                <button type="button" class="btn btn-sm btn-warning shrink-0" x-show="podeRetomar && fase === 'plano'" @click="retomar()"
+                        title="Continua na mesma aba do e-proc, a partir da etapa em que parou — não reenvia documentos nem refaz endereçamento/assunto">
+                    Retomar de onde parou
+                </button>
+            </div>
+            <div x-show="podeRetomar && !erro && fase === 'plano'" class="alert alert-warning text-sm mb-3 flex items-center justify-between gap-3">
+                <span>Há uma preparação interrompida no e-proc<span x-show="retomavelTitulo" x-text="' (' + retomavelTitulo + ')'"></span>.
+                    <br>Dá para continuar nela sem reenviar os documentos.</span>
+                <button type="button" class="btn btn-sm btn-warning shrink-0" @click="retomar()"
+                        title="Continua na mesma aba do e-proc, a partir da etapa em que parou — não reenvia documentos nem refaz endereçamento/assunto">
+                    Retomar de onde parou
+                </button>
+            </div>
 
             <!-- PLANO -->
             <template x-if="fase === 'plano'">
@@ -431,6 +445,10 @@
 
                             <div class="flex items-center justify-end gap-2 pt-3 border-t border-base-300">
                                 <button type="button" class="btn btn-sm btn-ghost" @click="fechar()">Cancelar</button>
+                                <button type="button" class="btn btn-sm btn-warning" x-show="podeRetomar" @click="retomar()"
+                                        title="Continua na mesma aba do e-proc, a partir da etapa em que parou (das Partes em diante) — não reenvia documentos nem refaz endereçamento/assunto">
+                                    Retomar de onde parou
+                                </button>
                                 <button type="button" class="btn btn-sm btn-primary" @click="preparar()" :disabled="!selecionados().length || (jaAjuizada && !novoAjuizamento)">
                                     Preparar no e-proc (<span x-text="selecionados().length"></span> documentos)
                                 </button>

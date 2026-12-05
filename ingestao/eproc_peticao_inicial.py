@@ -494,33 +494,110 @@ async def _cadastrar_pessoa(page, a: dict, passos: list, pagina_inteira: bool = 
         else:
             _log_passo(passos, f'⚠ Nacionalidade "{nac}" não encontrada no e-proc — ficou a padrão; confira o cadastro.')
 
-    if a.get("cep"):
-        await fr.locator("#txtCep").click()
-        await fr.locator("#txtCep").fill("")
-        await fr.locator("#txtCep").type(a["cep"], delay=25)
-        await fr.locator("a#txtImage").click()
-        await page.wait_for_timeout(3000)
-        if a.get("numero"):
-            await fr.locator("#txtEndNum").fill(a["numero"])
-        if a.get("complemento"):
-            await fr.locator("#txtEndComp").fill(a["complemento"])
+    if a.get("cep") or a.get("logradouro"):
+        # Endereço é OBRIGATÓRIO para o e-proc salvar o cadastro. CEP geral de
+        # cidade (ex.: 83190-000) não traz rua pela lupa → completa à mão com
+        # o que veio da qualificação (05/12/2026, PAJ 2026/029-03485).
+        if a.get("cep"):
+            await fr.locator("#txtCep").click()
+            await fr.locator("#txtCep").fill("")
+            await fr.locator("#txtCep").type(a["cep"], delay=25)
+            await fr.locator("a#txtImage").click()
+            await page.wait_for_timeout(3000)
+        # Logradouro/bairro da qualificação PREVALECEM sobre o que a lupa traz:
+        # CEP geral de cidade devolve "Rua Principal"/"Centro" (genéricos —
+        # visto no PAJ 2026/029-03485, 05/12/2026).
+        if a.get("logradouro"):
+            await fr.locator("#txtEndLog").fill(a["logradouro"][:100])
+        if a.get("bairro"):
+            await fr.locator("#txtBairro").fill(a["bairro"][:60])
+        if a.get("municipio"):
+            cidade_ok = await frame.evaluate("""([uf, cidade]) => {
+                const norm = s => (s || '').normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase().trim();
+                const selC = document.getElementById('selLocalidade');
+                const atual = selC && selC.selectedIndex > 0 ? selC.options[selC.selectedIndex].text : '';
+                if (atual && norm(atual) === norm(cidade)) return true;
+                const selUf = document.getElementById('selUf');
+                if (selUf && uf && selUf.value !== uf) {
+                    const o = [...selUf.options].find(o => o.value === uf || norm(o.text) === norm(uf));
+                    if (o) { selUf.value = o.value; selUf.dispatchEvent(new Event('change', {bubbles: true})); }
+                }
+                return false;
+            }""", [a.get("uf") or "", a["municipio"]])
+            if not cidade_ok:
+                await page.wait_for_timeout(1500)  # lista de cidades recarrega com a UF
+                cidade_ok = await frame.evaluate("""(cidade) => {
+                    const norm = s => (s || '').normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase().trim();
+                    const sel = document.getElementById('selLocalidade');
+                    const o = sel && [...sel.options].find(o => norm(o.text) === norm(cidade));
+                    if (!o) return false;
+                    sel.value = o.value;
+                    sel.dispatchEvent(new Event('change', {bubbles: true}));
+                    if (window.jQuery && jQuery(sel).selectpicker) { try { jQuery(sel).selectpicker('refresh'); } catch (e) {} }
+                    return true;
+                }""", a["municipio"])
+            if not cidade_ok:
+                _log_passo(passos, f'⚠ Cidade "{a["municipio"]}" não encontrada na lista do e-proc.')
+        # O campo Número do e-proc só aceita algarismos ("Campo Número permite
+        # apenas números."): "S/N" (e qualquer número que não seja só dígitos)
+        # vai para o COMPLEMENTO (regra do Defensor, 05/12/2026).
+        numero = (a.get("numero") or "").strip()
+        complemento = (a.get("complemento") or "").strip()
+        if numero and not numero.isdigit():
+            if re.fullmatch(r"s\s*/?\s*n[º°o.]?", numero, re.I):
+                numero, extra = "", "S/N"
+            else:
+                digitos = re.match(r"\d+", numero)
+                extra = numero[digitos.end():].strip(" -") if digitos else numero
+                numero = digitos.group(0) if digitos else ""
+            complemento = " - ".join(x for x in (extra, complemento) if x)
+        # Número é obrigatório no e-proc: sem número (S/N ou vazio) → "0"
+        # (regra do Defensor, 05/12/2026).
+        await fr.locator("#txtEndNum").fill(numero or "0")
+        if complemento:
+            await fr.locator("#txtEndComp").fill(complemento[:60])
+        page._eproc_ultimo_dialogo = ""
         await fr.locator("#btnIncEnd").click()
         await page.wait_for_timeout(1500)
+        n_end = await frame.evaluate(
+            "() => [...document.querySelectorAll('#tblEnderecos tr')].filter(tr => tr.querySelector('td')).length")
+        if not n_end:
+            aviso = getattr(page, "_eproc_ultimo_dialogo", "")
+            return ("O e-proc não aceitou o endereço do(a) autor(a) no cadastro de pessoa física"
+                    + (f' (aviso: "{aviso}")' if aviso else "")
+                    + " — confira o endereço na qualificação do PAJ (CEP, logradouro e cidade) ou complete na janela do e-proc.")
+    else:
+        return ("O CPF não consta da base do e-proc e a qualificação não tem endereço do(a) autor(a) — "
+                "o e-proc exige endereço para cadastrar a pessoa. Complete o endereço na qualificação e prepare de novo.")
+    tel_ja = False
     if a.get("telefone"):
+        with contextlib.suppress(Exception):
+            contatos = await frame.evaluate("() => (document.getElementById('tblContatos')||{}).innerText || ''")
+            tel_ja = re.sub(r"\D", "", a["telefone"])[-8:] in re.sub(r"\D", "", contatos)
+    if a.get("telefone") and not tel_ja:  # retomada: telefone já incluído não se repete
         await sel("#selTipoCont", "Telefone")
         await fr.locator("#txtContato").click()
         await fr.locator("#txtContato").type(_formatar_tel(a["telefone"]), delay=20)
         await fr.locator("#btnIncCont").click()
         await page.wait_for_timeout(1500)
 
+    page._eproc_ultimo_dialogo = ""
     await fr.locator("button:has-text('Salvar'), input[value='Salvar']").first.click()
     if pagina_inteira:
+        # Conferir o PARÂMETRO acao — a própria página de cadastro tem
+        # "acao_origem=processo_cadastrar_3_autor" na URL e enganava o teste por
+        # substring (o painel dava o cadastro por salvo sem estar; 05/12/2026).
+        from urllib.parse import parse_qs, urlsplit
         for _ in range(40):
             await page.wait_for_timeout(500)
-            if "processo_cadastrar_3_autor" in (page.url or ""):
+            acao = (parse_qs(urlsplit(page.url or "").query).get("acao") or [""])[0]
+            if acao == "processo_cadastrar_3_autor":
                 break
         else:
-            return "O cadastro de pessoa física não foi salvo (a página de cadastro continua aberta) — confira na janela do e-proc."
+            aviso = getattr(page, "_eproc_ultimo_dialogo", "")
+            return ("O cadastro de pessoa física não foi salvo pelo e-proc"
+                    + (f' (aviso: "{aviso}")' if aviso else "")
+                    + " — a página de cadastro continua aberta; confira na janela do e-proc.")
         _log_passo(passos, f"{a.get('nome') or 'Pessoa'} cadastrado(a) no e-proc (CPF não constava da base).")
         return ""
     for _ in range(30):
@@ -819,23 +896,34 @@ async def _etapa3_autores_generico(page, d: dict, passos: list) -> str:
     "Curador", "Atua também como parte?" = Não."""
     a = d["autor"]
     cpf_fmt = _cpf_formatado(a["cpf"])
-    achou = await _consultar_parte(page, "PF", a["cpf"])
-    if achou == "cadastro":
-        await page.wait_for_load_state("domcontentloaded")
-        erro = await _cadastrar_pessoa(page, a, passos, pagina_inteira=True)
-        if erro:
-            return erro
-        incluir = page.locator("tr", has_text=cpf_fmt).locator("button", has_text="Incluir")
-        for _ in range(30):
-            if await incluir.count():
-                achou = "achou"
-                break
-            await page.wait_for_timeout(500)
-    if achou != "achou":
-        return f"O e-proc não localizou o CPF {cpf_fmt} do(a) autor(a) para incluir."
-    await _incluir_resultado(page, a["cpf"], a.get("nome") or "", principal=True)
-
     jg = page.locator("tr", has_text=cpf_fmt).locator("select:has(option[value='6'])")
+    # Retomada (05/12/2026): o(a) autor(a) já pode estar na tabela de partes —
+    # não consulta nem inclui de novo.
+    ja_incluido = bool(await jg.count())
+    if ja_incluido:
+        _log_passo(passos, f"Parte autora {a.get('nome') or cpf_fmt} já estava incluída — seguindo.")
+    else:
+        achou = await _consultar_parte(page, "PF", a["cpf"])
+        if achou == "cadastro":
+            await page.wait_for_load_state("domcontentloaded")
+            erro = await _cadastrar_pessoa(page, a, passos, pagina_inteira=True)
+            if erro:
+                return erro
+            incluir = page.locator("tr", has_text=cpf_fmt).locator("button", has_text="Incluir")
+            for _ in range(10):
+                if await incluir.count():
+                    achou = "achou"
+                    break
+                await page.wait_for_timeout(500)
+            else:
+                # Ao voltar do cadastro o e-proc NÃO refaz a busca (caso real do
+                # PAJ 2026/029-03485, 05/12/2026: cadastro salvo e "CPF não
+                # localizado") — consulta de novo, agora o CPF existe na base.
+                achou = await _consultar_parte(page, "PF", a["cpf"])
+        if achou != "achou":
+            return f"O e-proc não localizou o CPF {cpf_fmt} do(a) autor(a) para incluir."
+        await _incluir_resultado(page, a["cpf"], a.get("nome") or "", principal=True)
+
     for _ in range(30):
         await page.wait_for_timeout(500)
         if await jg.count():
@@ -895,6 +983,13 @@ async def _etapa4_reus_generico(page, d: dict, passos: list) -> str:
     #txtEntidade) → principal → Incluir. A tela pode abrir com PF e um alert
     "Escolha uma entidade." (dispensado pelo hook)."""
     reu = d.get("reu") or "INSTITUTO NACIONAL DO SEGURO SOCIAL - INSS"
+    # Retomada (05/12/2026): réu já incluído na tabela → só avança.
+    if await page.locator("tr", has_text=reu).filter(has=page.locator("select, button, a")).count():
+        _log_passo(passos, f"Parte ré {reu} já estava incluída — seguindo.")
+        await page.locator("#btnProxima:visible").first.click()
+        if not await _esperar_titulo(page, "Informações"):
+            return f'Não avançou para "Informações Adicionais" (página atual: {await _titulo(page)}).'
+        return ""
     await page.locator("#selTipoPessoa").select_option("ENT")
     await page.wait_for_timeout(1000)
     await _capturar_entidades(page, passos)
@@ -1042,7 +1137,8 @@ async def preparar(plano: dict) -> dict:
                           lambda: _etapa4_informacoes(page, d, passos)):
                 erro = await etapa()
                 if erro:
-                    return {"ok": False, "passos": passos, "erro": erro, "etapa": await _titulo(page)}
+                    return {"ok": False, "passos": passos, "erro": erro, "etapa": await _titulo(page),
+                            "retomavel": bool(await _etapa_retomavel(page))}
 
             with contextlib.suppress(Exception):
                 await page.bring_to_front()
@@ -1052,7 +1148,87 @@ async def preparar(plano: dict) -> dict:
         except Exception as e:  # noqa: BLE001
             _log.exception("preparar petição inicial")
             return {"ok": False, "passos": passos, "erro": f"{type(e).__name__}: {e}"[:400],
-                    "etapa": await _titulo(page)}
+                    "etapa": await _titulo(page), "retomavel": bool(await _etapa_retomavel(page))}
+        finally:
+            with contextlib.suppress(Exception):
+                await browser.close()
+
+
+# ---- Retomar de onde parou (05/12/2026) -------------------------------------
+# A aba da preparação continua aberta no e-proc quando uma etapa falha. Das
+# PARTES em diante (fluxo genérico) dá para continuar nela, sem reenviar
+# documentos nem refazer endereçamento/assunto: cada etapa confere o que já
+# está feito (autor/réu já incluídos) antes de agir.
+
+async def _etapa_retomavel(page) -> str:
+    """"cadastro_autor" | "autores" | "reus" | "informacoes" | "" (não dá).
+    Decide pelo PARÂMETRO acao da URL (não por substring: a página de cadastro
+    de pessoa carrega "acao_origem=processo_cadastrar_3_autor")."""
+    try:
+        from urllib.parse import parse_qs, urlsplit
+        q = parse_qs(urlsplit(page.url or "").query)
+        acao = (q.get("acao") or [""])[0]
+        origem = (q.get("acao_origem") or [""])[0]
+        if acao.startswith(_ACAO_ETAPA4):
+            return "informacoes"
+        if acao == "pessoa_cadastrar" and origem == "processo_cadastrar_3_autor":
+            return "cadastro_autor"
+        if await page.locator("#txtNumeroBeneficio").count():
+            return ""  # fluxo de BI: a etapa de partes não é idempotente
+        if acao == "processo_cadastrar_3_autor":
+            return "autores"
+        if "Réus" in (await _titulo(page)) or acao.startswith("processo_cadastrar_3_reu"):
+            return "reus"
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
+
+
+async def retomar(plano: dict) -> dict:
+    """Continua a preparação na aba que parou (mesmo `plano` do preparar; os
+    documentos não são usados). Para antes de "Finalizar", como o preparar."""
+    passos: list = []
+    async with ec._browser_lock:
+        browser, pagina_ref = await ec._connect()
+        page = None
+        try:
+            abas = [p for p in pagina_ref.context.pages if "processo_cadastrar" in (p.url or "")]
+            if not abas:
+                return {"ok": False, "passos": passos,
+                        "erro": "Não encontrei no e-proc a aba da petição que estava sendo preparada — prepare de novo."}
+            page = abas[-1]
+            etapa = await _etapa_retomavel(page)
+            if not etapa:
+                return {"ok": False, "passos": passos, "etapa": await _titulo(page),
+                        "erro": f"A preparação parou numa etapa que não dá para retomar ({await _titulo(page)}) — prepare de novo."}
+            _log_passo(passos, f"Retomando a preparação em: {await _titulo(page)}.")
+            d = plano["dados"]
+            seq = []
+            if etapa == "cadastro_autor":
+                # parou no cadastro de pessoa (ex.: endereço não entrou): conclui o
+                # cadastro e segue com autores (inclusão) → réus → informações
+                seq.append(lambda: _cadastrar_pessoa(page, d["autor"], passos, pagina_inteira=True))
+                seq.append(lambda: _etapa3_partes_conforme_fluxo(page, d, passos))
+            elif etapa == "autores":
+                seq.append(lambda: _etapa3_partes_conforme_fluxo(page, d, passos))
+            elif etapa == "reus":
+                seq.append(lambda: _etapa4_reus_generico(page, d, passos))
+            seq.append(lambda: _etapa4_informacoes(page, d, passos))
+            for passo in seq:
+                erro = await passo()
+                if erro:
+                    return {"ok": False, "passos": passos, "erro": erro, "etapa": await _titulo(page),
+                            "retomavel": bool(await _etapa_retomavel(page))}
+            with contextlib.suppress(Exception):
+                await page.bring_to_front()
+                await ec._maximizar_janela(page)
+            _log_passo(passos, "Petição preparada para conferência — parada antes de \"Finalizar\".")
+            return {"ok": True, "passos": passos, "etapa": await _titulo(page)}
+        except Exception as e:  # noqa: BLE001
+            _log.exception("retomar petição inicial")
+            return {"ok": False, "passos": passos, "erro": f"{type(e).__name__}: {e}"[:400],
+                    "etapa": await _titulo(page) if page else "",
+                    "retomavel": bool(page and await _etapa_retomavel(page))}
         finally:
             with contextlib.suppress(Exception):
                 await browser.close()
@@ -1135,3 +1311,27 @@ def resolver_documentos(paj_norm: str, arquivos: list[dict]) -> list[dict]:
                 p = novo
         docs.append({"caminho_abs": str(p), "tipo": a["tipo"]})
     return docs
+
+
+async def preparacao_interrompida() -> dict:
+    """Há uma preparação parada numa etapa retomável? Só OLHA as abas do
+    navegador do e-proc se ele já estiver aberto (não abre nem navega) — usado
+    pelo modal ao abrir, para oferecer "Retomar de onde parou" (05/12/2026)."""
+    import urllib.request
+    try:
+        urllib.request.urlopen(f"http://127.0.0.1:{ec._CDP_PORT}/json/version", timeout=1).read()
+    except Exception:  # noqa: BLE001
+        return {"retomavel": False}
+    async with ec._browser_lock:
+        pw = await ec._pw_start()
+        browser = await pw.chromium.connect_over_cdp(f"http://127.0.0.1:{ec._CDP_PORT}")
+        try:
+            abas = [p for ctx in browser.contexts for p in ctx.pages if "processo_cadastrar" in (p.url or "")]
+            if not abas:
+                return {"retomavel": False}
+            page = abas[-1]
+            etapa = await _etapa_retomavel(page)
+            return {"retomavel": bool(etapa), "etapa": etapa, "titulo": await _titulo(page)}
+        finally:
+            with contextlib.suppress(Exception):
+                await browser.close()

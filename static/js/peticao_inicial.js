@@ -24,7 +24,7 @@ function peticaoInicialApp(pajNorm, pajLabel, modoPagina = false) {
     // mora na página do PAJ). 27/11/2026.
     const CHAVE_PREPARADO = 'painel_peticao_inicial_preparado_' + pajNorm;
     return {
-        modoPagina, visor: null, visorExpandido: false, _tSalvar: null,
+        modoPagina, visor: null, podeRetomar: false, retomavelTitulo: '', visorExpandido: false, _tSalvar: null,
         // Edição dos PDFs (página própria, 27/11/2026) — services/ajuizamento_pdf_service
         ultimaOp: null, limiteBytes: 9 * 1024 * 1024, opRodando: false, visorPausado: false, reordenando: false, _ordemAntes: null,
         ed: { tipo: null },
@@ -103,6 +103,10 @@ function peticaoInicialApp(pajNorm, pajLabel, modoPagina = false) {
                 this.representantes = j.representantes || [];
                 this.localidades = j.localidades || [];
                 this.jaAjuizada = j.ja_ajuizada || null;
+                // preparação interrompida numa etapa retomável? (05/12/2026)
+                fetch('/api/peticao-inicial/retomavel').then((r) => r.json()).then((x) => {
+                    if (x && x.retomavel) { this.podeRetomar = true; this.retomavelTitulo = x.titulo || ''; }
+                }).catch(() => {});
             } catch (e) {
                 this.erro = 'Erro de rede: ' + e;
             } finally {
@@ -375,7 +379,7 @@ function peticaoInicialApp(pajNorm, pajLabel, modoPagina = false) {
 
         async preparar() {
             if (typeof window.garantirCofre === 'function' && !(await window.garantirCofre())) return;
-            this.erro = ''; this.passos = [];
+            this.erro = ''; this.passos = []; this.podeRetomar = false;
             // Sessão do e-proc no navegador ATIVA antes de começar (reconexão
             // automática se caiu); sem ela, não prossegue (16/10/2026).
             this.fase = 'conectando';
@@ -397,7 +401,37 @@ function peticaoInicialApp(pajNorm, pajLabel, modoPagina = false) {
                 const j = await resp.json();
                 this.passos = j.passos || [];
                 this.etapaFinal = j.etapa || '';
-                if (!j.ok) { this.erro = j.erro || 'Falha ao preparar a petição.'; this.fase = 'plano'; return; }
+                if (!j.ok) { this.erro = j.erro || 'Falha ao preparar a petição.'; this.podeRetomar = !!j.retomavel; this.fase = 'plano'; return; }
+                this.fase = 'preparado';
+            } catch (e) {
+                this.erro = 'Erro de rede: ' + e; this.fase = 'plano';
+            }
+        },
+
+        // Retomar de onde parou (05/12/2026): continua na MESMA aba do e-proc,
+        // das Partes em diante — sem reenviar documentos nem refazer
+        // endereçamento/assunto. Só aparece quando o backend diz que dá.
+        async retomar() {
+            if (typeof window.garantirCofre === 'function' && !(await window.garantirCofre())) return;
+            const anteriores = this.passos || [];
+            this.erro = '';
+            this.fase = 'conectando';
+            if (!(await window.garantirEproc())) {
+                this.fase = 'plano';
+                this.erro = 'Não foi possível conectar ao e-proc pelo navegador — entre pelo selo do e-proc e tente retomar de novo.';
+                return;
+            }
+            this.fase = 'preparando';
+            try {
+                const resp = await fetch('/api/peticao-inicial/retomar/' + encodeURIComponent(pajNorm), {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ dados: this.dados }),
+                });
+                const j = await resp.json();
+                this.passos = [...anteriores, ...(j.passos || [])];
+                this.etapaFinal = j.etapa || '';
+                if (!j.ok) { this.erro = j.erro || 'Falha ao retomar a preparação.'; this.podeRetomar = !!j.retomavel; this.fase = 'plano'; return; }
+                this.podeRetomar = false;
                 this.fase = 'preparado';
             } catch (e) {
                 this.erro = 'Erro de rede: ' + e; this.fase = 'plano';

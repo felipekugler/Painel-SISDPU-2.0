@@ -885,12 +885,54 @@ def _nacionalidade_eproc(v: str) -> str:
     return n[:1].upper() + n[1:]
 
 
+def _endereco_estruturado(e: dict) -> dict:
+    """Endereço que veio TODO no campo logradouro (comum no SIS 2: "Est Ribeirao
+    do Meio, Nº S/n, Onça - Tijucas do Sul/pr (casa) - Cep: 83190-000") →
+    separa logradouro, número, bairro, complemento, município/UF e CEP, só
+    preenchendo o que estiver vazio. Caso real: PAJ 2026/029-03485, 05/12/2026
+    — sem CEP o cadastro de pessoa no e-proc saía sem endereço e não salvava."""
+    e = dict(e or {})
+    bruto = (e.get("logradouro") or "").strip()
+    if not bruto:
+        return e
+    if not re.sub(r"\D", "", e.get("cep") or ""):
+        m = re.search(r"(\d{5})-?(\d{3})", bruto)
+        if m:
+            e["cep"] = m.group(1) + m.group(2)
+    texto = re.sub(r"\s*-?\s*CEP:?\s*\d{5}-?\d{3}\s*", " ", bruto, flags=re.I).strip(" -,")
+    if not e.get("complemento"):
+        m = re.search(r"\(([^)]+)\)", texto)
+        if m:
+            e["complemento"] = m.group(1).strip()
+    texto = re.sub(r"\s*\([^)]*\)", "", texto).strip(" -,")
+    if not (e.get("municipio") or e.get("cidade")):
+        m = re.search(r"-\s*([^-/]+?)\s*/\s*([A-Za-z]{2})\s*$", texto)
+        if m:
+            e["municipio"], e["uf"] = m.group(1).strip(), (e.get("uf") or m.group(2)).upper()
+    texto = re.sub(r"\s*-\s*[^-/]+?/\s*[A-Za-z]{2}\s*$", "", texto).strip(" -,")
+    partes = [x.strip() for x in texto.split(",") if x.strip()]
+    if partes and "," in bruto:
+        e["logradouro"] = partes[0]
+        resto = partes[1:]
+        if resto and not e.get("numero"):
+            m = re.match(r"(?:N[ºo°.]?\s*)?(S\s*/\s*N|\d+\w*)\b", resto[0], re.I)
+            if m:
+                e["numero"] = m.group(1).replace(" ", "")
+                resto = resto[1:]
+        if resto and not e.get("bairro"):
+            e["bairro"] = resto[0]
+    return e
+
+
 def _dados_cadastro(p: dict, end_padrao: dict) -> dict:
     """Pessoa da qualificação no formato que `_cadastrar_pessoa` (e-proc) usa."""
     e = (p.get("endereco") or {}) if (p.get("endereco") or {}).get("logradouro") else (end_padrao or {})
+    e = _endereco_estruturado(e)
     return {"nome": p.get("nome", ""), "cpf": re.sub(r"\D", "", p.get("cpf") or ""),
             "cep": re.sub(r"\D", "", e.get("cep") or ""), "numero": e.get("numero") or "",
             "complemento": e.get("complemento") or "",
+            "logradouro": e.get("logradouro") or "", "bairro": e.get("bairro") or "",
+            "municipio": e.get("municipio") or e.get("cidade") or "", "uf": (e.get("uf") or "").upper(),
             "estado_civil": _estado_civil_eproc(p.get("estado_civil") or "") if not p.get("menor") else "Solteiro",
             "sexo": {"F": "Feminino", "M": "Masculino"}.get(p.get("sexo") or "", ""),
             "nacionalidade": _nacionalidade_eproc(p.get("nacionalidade") or ""),
