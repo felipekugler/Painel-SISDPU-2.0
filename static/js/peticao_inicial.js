@@ -28,6 +28,7 @@ function peticaoInicialApp(pajNorm, pajLabel, modoPagina = false) {
         // Edição dos PDFs (página própria, 27/11/2026) — services/ajuizamento_pdf_service
         ultimaOp: null, limiteBytes: 9 * 1024 * 1024, opRodando: false, visorPausado: false,
         ordemPendente: false, _tOrganizar: null,
+        arrasto: null, alvoDrop: null,  // arrastar e soltar (07/12/2026)
         ed: { tipo: null },
         aberto: false, fase: 'plano', carregando: false, erro: '',
         arquivos: [], renomeados: [], dados: null, tiposTodos: [], estadosCivis: [], especialidadesConhecidas: [],
@@ -330,6 +331,104 @@ function peticaoInicialApp(pajNorm, pajLabel, modoPagina = false) {
             this.arquivos = [...l, ...this.verificarLista()];
             this._rolarLinha();
             this._agendarOrganizar();
+        },
+        // Arrastar e soltar (07/12/2026): a linha inteira se arrasta (menos a
+        // petição inicial, fixa em 00). Soltar num anexo põe antes/depois dele
+        // (metade de cima/de baixo da linha); arrastar um documento a verificar
+        // para os anexos o inclui ali; soltar um anexo na tabela "a verificar"
+        // tira-o do ajuizamento. Grava sozinho, como as setas.
+        // Em grupo: arrastar uma linha MARCADA leva junto todas as marcadas
+        // (das duas tabelas), na ordem em que aparecem, e elas ficam juntas.
+        // `arrasto` = lista dos caminhos sendo arrastados.
+        _grupoDe(a) {
+            if (!a.marcado) return [a];
+            const g = this.arquivos.filter((x) => x.marcado && !x.peticao_inicial);
+            return g.includes(a) ? g : [a];
+        },
+        _arrastados() {
+            return (this.arrasto || []).map((c) => this.arquivos.find((x) => x.caminho === c)).filter(Boolean);
+        },
+        iniciarArrasto(ev, a) {
+            if (!this.modoPagina || a.peticao_inicial || this.opRodando) { ev.preventDefault(); return; }
+            const grupo = this._grupoDe(a);
+            this.arrasto = grupo.map((x) => x.caminho);
+            ev.dataTransfer.effectAllowed = 'move';
+            ev.dataTransfer.setData('text/plain', grupo.map((x) => x.nome).join('\n'));
+            if (grupo.length > 1) {
+                // "imagem" do arraste: um rótulo com a quantidade
+                const el = document.createElement('div');
+                el.textContent = grupo.length + ' documentos';
+                el.style.cssText = 'position:fixed;top:-100px;left:0;padding:6px 12px;border-radius:8px;'
+                    + 'background:var(--accent);color:#fff;font:600 13px sans-serif;';
+                document.body.appendChild(el);
+                ev.dataTransfer.setDragImage(el, 10, 14);
+                setTimeout(() => el.remove(), 0);
+            } else {
+                const tr = ev.target.closest && ev.target.closest('tr');
+                if (tr) ev.dataTransfer.setDragImage(tr, 24, tr.offsetHeight / 2);
+            }
+        },
+        sobreAnexo(ev, a) {
+            if (!this.arrasto) return;
+            ev.preventDefault();
+            ev.dataTransfer.dropEffect = 'move';
+            if (this.arrasto.includes(a.caminho)) { if (this.alvoDrop) this.alvoDrop = null; return; }
+            const r = ev.currentTarget.getBoundingClientRect();
+            const depois = a.peticao_inicial || ev.clientY > r.top + r.height / 2;
+            const al = this.alvoDrop;
+            if (!al || al.caminho !== a.caminho || al.depois !== depois) this.alvoDrop = { caminho: a.caminho, depois };
+        },
+        soltarNoAnexo(ev) {
+            ev.preventDefault();
+            const alvo = this.alvoDrop, grupo = this._arrastados();
+            this.fimArrasto();
+            if (!alvo || !alvo.caminho || !grupo.length || grupo.some((x) => x.caminho === alvo.caminho)) return;
+            const antes = this.anexosLista().map((x) => x.caminho).join('|');
+            const l = this.anexosLista().filter((x) => !grupo.includes(x));
+            let k = l.findIndex((x) => x.caminho === alvo.caminho);
+            if (k < 0) return;
+            if (alvo.depois) k++;
+            if (k === 0 && l[0] && l[0].peticao_inicial) k = 1;  // petição inicial fica em 00
+            const incluidos = grupo.filter((x) => x.verificar).length;
+            grupo.forEach((x) => { x.verificar = false; x.incluir = true; });
+            l.splice(k, 0, ...grupo);
+            if (!incluidos && l.map((x) => x.caminho).join('|') === antes) return;  // não mudou
+            this.arquivos = [...l, ...this.verificarLista().filter((x) => !grupo.includes(x))];
+            if (incluidos) {
+                this.organizarAgora(incluidos > 1 ? incluidos + ' documentos incluídos nos anexos do ajuizamento.'
+                                                  : 'Documento incluído nos anexos do ajuizamento.');
+            } else {
+                this._agendarOrganizar();
+            }
+        },
+        sobreVerificar(ev) {
+            if (!this._arrastados().some((x) => !x.verificar)) return;  // só anexos podem ser soltos aqui
+            ev.preventDefault();
+            ev.dataTransfer.dropEffect = 'move';
+            if (!(this.alvoDrop && this.alvoDrop.verificar)) this.alvoDrop = { verificar: true };
+        },
+        soltarEmVerificar(ev) {
+            ev.preventDefault();
+            const mover = this._arrastados().filter((x) => !x.verificar && !x.peticao_inicial);
+            this.fimArrasto();
+            if (!mover.length) return;
+            mover.forEach((x) => { x.verificar = true; x.incluir = false; });
+            this.organizarAgora(mover.length > 1 ? mover.length + ' documentos movidos para "Documentos a verificar".'
+                                                 : 'Documento movido para "Documentos a verificar".');
+        },
+        fimArrasto() { this.arrasto = null; this.alvoDrop = null; },
+        estiloLinha(a) {
+            const s = [];
+            const sombras = [];
+            if (this.visor === a.caminho) {
+                s.push('background: color-mix(in srgb, var(--accent) 22%, transparent); font-weight: 600');
+                sombras.push('inset 4px 0 0 var(--accent)');
+            }
+            const al = this.alvoDrop;
+            if (al && al.caminho === a.caminho) sombras.push(al.depois ? 'inset 0 -3px 0 var(--accent)' : 'inset 0 3px 0 var(--accent)');
+            if (sombras.length) s.push('box-shadow: ' + sombras.join(', '));
+            if (this.arrasto && this.arrasto.includes(a.caminho)) s.push('opacity: .4');
+            return s.join('; ');
         },
         // ordem gravada SOZINHA ~1 s depois do último clique nas setas
         _agendarOrganizar() {
