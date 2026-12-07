@@ -26,7 +26,8 @@ function peticaoInicialApp(pajNorm, pajLabel, modoPagina = false) {
     return {
         modoPagina, visor: null, podeRetomar: false, retomavelTitulo: '', visorExpandido: false, _tSalvar: null,
         // Edição dos PDFs (página própria, 27/11/2026) — services/ajuizamento_pdf_service
-        ultimaOp: null, limiteBytes: 9 * 1024 * 1024, opRodando: false, visorPausado: false, reordenando: false, _ordemAntes: null,
+        ultimaOp: null, limiteBytes: 9 * 1024 * 1024, opRodando: false, visorPausado: false,
+        ordemPendente: false, _tOrganizar: null,
         ed: { tipo: null },
         aberto: false, fase: 'plano', carregando: false, erro: '',
         arquivos: [], renomeados: [], dados: null, tiposTodos: [], estadosCivis: [], especialidadesConhecidas: [],
@@ -140,8 +141,10 @@ function peticaoInicialApp(pajNorm, pajLabel, modoPagina = false) {
                 window.scrollTo({ top: Math.max(0, alvo) });  // imediato: o 'smooth' se perde com Anterior/Próximo seguidos
             });
         },
-        excluirArq(a) { a.incluir = false; this.salvarConferencia(); },
-        recuperarArq(a) { a.incluir = true; this.salvarConferencia(); },
+        // Na página própria, tirar/incluir usam as tabelas Anexos x A verificar
+        // (renomeia com o marcador VERIFICAR); no modal antigo, a conferência.
+        excluirArq(a) { if (this.modoPagina) return this.moverParaVerificar(a); a.incluir = false; this.salvarConferencia(); },
+        recuperarArq(a) { if (this.modoPagina) return this.abrirIncluir(a); a.incluir = true; this.salvarConferencia(); },
         // Grava o que saiu do envio e os tipos escolhidos (nada é apagado da pasta).
         salvarConferencia() {
             clearTimeout(this._tSalvar);
@@ -311,30 +314,75 @@ function peticaoInicialApp(pajNorm, pajLabel, modoPagina = false) {
             if (j) this.ed = { tipo: null };
         },
 
-        // Reordenar (renumera os prefixos = ordem de envio ao e-proc)
-        iniciarReordenar() { this._ordemAntes = this.arquivos.map((a) => a.nome); this.reordenando = true; this.limparMarcados(); },
-        moverArq(a, d) {
-            const l = this.arquivos, i = l.indexOf(a), k = i + d;
-            if (i < 0 || k < 0 || k >= l.length) return;
+        // Anexos x Documentos a verificar (07/12/2026) — o marcador VERIFICAR no
+        // nome separa os dois; "organizar" (backend) renumera os anexos 00, 01…
+        // e põe "VERIFICAR - " nos demais, numa operação só (com Desfazer).
+        anexosLista() { return this.arquivos.filter((a) => !a.verificar); },
+        verificarLista() { return this.arquivos.filter((a) => a.verificar); },
+        podeSubir(a) {
+            const l = this.anexosLista(), i = l.indexOf(a);
+            return i > 0 && !(l[i - 1] && l[i - 1].peticao_inicial);
+        },
+        moverAnexo(a, d) {
+            const l = this.anexosLista(), i = l.indexOf(a), k = i + d;
+            if (a.peticao_inicial || i < 0 || k < 0 || k >= l.length || l[k].peticao_inicial) return;
             l.splice(k, 0, l.splice(i, 1)[0]);
+            this.arquivos = [...l, ...this.verificarLista()];
+            this._rolarLinha();
+            this._agendarOrganizar();
         },
-        ordemMudou() { return !!this._ordemAntes && this.arquivos.map((a) => a.nome).join('|') !== this._ordemAntes.join('|'); },
-        cancelarReordenar() {
-            if (this._ordemAntes) {
-                const pos = new Map(this._ordemAntes.map((n, i) => [n, i]));
-                this.arquivos.sort((x, y) => pos.get(x.nome) - pos.get(y.nome));
-            }
-            this.reordenando = false; this._ordemAntes = null;
+        // ordem gravada SOZINHA ~1 s depois do último clique nas setas
+        _agendarOrganizar() {
+            this.ordemPendente = true;
+            clearTimeout(this._tOrganizar);
+            this._tOrganizar = setTimeout(() => this.organizarAgora(), 1000);
         },
-        async salvarOrdem() {
-            if (!this.ordemMudou()) { this.cancelarReordenar(); return; }
+        async organizarAgora(msgOk) {
+            clearTimeout(this._tOrganizar);
+            if (this.opRodando) { this._tOrganizar = setTimeout(() => this.organizarAgora(msgOk), 600); return null; }
             const visorNome = (this.arqVisor() || {}).nome;
-            const j = await this._op('reordenar', { ordem: this.arquivos.map((a) => a.nome) }, 'Nova ordem salva — arquivos renumerados.');
+            const j = await this._op('organizar', {
+                anexos: this.anexosLista().map((a) => a.nome),
+                verificar: this.verificarLista().map((a) => a.nome),
+            }, msgOk || null);
+            this.ordemPendente = false;
             if (j) {
-                this.reordenando = false; this._ordemAntes = null;
                 const novo = visorNome && (j.resultado.renomes || {})[visorNome];
                 if (novo) this.visor = 'Ajuizamento/' + novo;
+            } else {
+                await this.recarregarArquivos();  // falhou: volta ao que está na pasta
             }
+            return j;
+        },
+        async recarregarArquivos() {
+            try {
+                const j = await (await fetch('/api/peticao-inicial/arquivos/' + encodeURIComponent(pajNorm))).json();
+                if (j.ok) this._aplicarEstado(j);
+            } catch (e) {}
+        },
+        // Tirar do ajuizamento → vai para "Documentos a verificar"
+        async moverParaVerificar(a) {
+            if (a.peticao_inicial) { showToast('A petição inicial não pode sair dos anexos.', 'warning'); return; }
+            a.verificar = true; a.incluir = false;
+            await this.organizarAgora('Documento movido para "Documentos a verificar".');
+        },
+        // Incluir um documento a verificar → pergunta a posição
+        abrirIncluir(a) {
+            const anexos = this.anexosLista();
+            this.ed = { tipo: 'incluir', nome: a.nome, posicao: anexos.length,
+                        opcoes: anexos.map((x, i) => ({ valor: i + 1, rotulo: 'Depois de: ' + x.nome })) };
+        },
+        async confirmarIncluir() {
+            const e = this.ed, a = this.arquivos.find((x) => x.nome === e.nome);
+            if (!a) { this.ed = { tipo: null }; return; }
+            const anexos = this.anexosLista();
+            let pos = Math.max(0, Math.min(Number(e.posicao), anexos.length));
+            if (pos === 0 && anexos[0] && anexos[0].peticao_inicial) pos = 1;  // petição inicial fica em 00
+            a.verificar = false; a.incluir = true;
+            anexos.splice(pos, 0, a);
+            this.arquivos = [...anexos, ...this.verificarLista().filter((x) => x !== a)];
+            this.ed = { tipo: null };
+            await this.organizarAgora('Documento incluído nos anexos do ajuizamento.');
         },
 
         // Desfazer

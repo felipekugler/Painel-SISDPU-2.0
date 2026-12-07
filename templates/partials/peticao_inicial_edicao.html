@@ -215,3 +215,27 @@
     </template>
     <div class="modal-backdrop" @click="fecharEd()"></div>
 </div>
+
+<!-- INCLUIR documento a verificar nos anexos — escolhe a posição (07/12/2026) -->
+<div class="modal" :class="{'modal-open': ed.tipo === 'incluir'}">
+    <template x-if="ed.tipo === 'incluir'">
+        <div class="modal-box max-w-xl">
+            <h3 class="font-bold text-lg mb-1">Incluir nos anexos do ajuizamento</h3>
+            <div class="font-mono text-xs text-base-content/70 mb-3 break-all" x-text="ed.nome"></div>
+            <label class="text-sm font-semibold">Em que posição?</label>
+            <select class="select select-bordered select-sm w-full mt-1" x-model.number="ed.posicao">
+                <template x-for="o in ed.opcoes" :key="o.valor">
+                    <option :value="o.valor" x-text="o.rotulo" :selected="o.valor === ed.posicao"></option>
+                </template>
+            </select>
+            <p class="text-xs text-base-content/60 mt-2">O documento perde o "VERIFICAR" do nome e os anexos são renumerados (00, 01, 02…). Dá para ajustar depois com ▲▼ e desfazer.</p>
+            <div class="modal-action">
+                <button type="button" class="btn btn-sm btn-ghost" @click="fecharEd()" :disabled="opRodando">Cancelar</button>
+                <button type="button" class="btn btn-sm btn-primary" @click="confirmarIncluir()" :disabled="opRodando">
+                    <span :class="opRodando ? '' : 'hidden'" class="loading loading-spinner loading-xs"></span> Incluir
+                </button>
+            </div>
+        </div>
+    </template>
+    <div class="modal-backdrop" @click="fecharEd()"></div>
+</div>

@@ -96,6 +96,9 @@ async def pdf_operacao(paj_norm: PajNorm, operacao: str, payload: dict = Body(de
             return {"resultados": res, "criados": [c for r in res for c in r["criados"]]}
         if operacao == "reordenar":
             return pdfs.reordenar(paj_norm, p.get("ordem") or [])
+        if operacao == "organizar":
+            # anexos (na ordem) + documentos a verificar — 07/12/2026
+            return pdfs.organizar(paj_norm, p.get("anexos") or [], p.get("verificar") or [])
         if operacao == "desfazer":
             return pdfs.desfazer(paj_norm)
         raise pdfs.ErroOperacao(f"Operação desconhecida: {operacao}")

@@ -102,7 +102,13 @@
                                         <span class="font-semibold">Documentos</span>
                                         <span class="badge badge-sm bg-amber-600 text-white border-0" x-text="selecionados().length + ' de ' + arquivos.length"></span>
                                     </div>
-                                    <span class="text-xs text-base-content/60">pasta Ajuizamento · tipo no e-proc sugerido pelo nome — ajuste o que precisar</span>
+                                    {% if pagina %}
+                                    <div class="flex items-center gap-1.5">
+                                        <span :class="opRodando || ordemPendente ? '' : 'hidden'" class="loading loading-spinner loading-xs"></span>
+                                        <button type="button" class="btn btn-xs btn-outline" :disabled="!ultimaOp || opRodando" @click="abrirDesfazer()"
+                                                :title="ultimaOp ? 'Desfazer: ' + ultimaOp.descricao : 'Nenhuma operação para desfazer'">↶ Desfazer última operação</button>
+                                    </div>
+                                    {% endif %}
                                 </div>
                                 <div class="alert alert-info text-xs py-2 mx-3 mt-3" x-show="renomeados.length">
                                     <div>
@@ -115,50 +121,52 @@
                                 {% if pagina %}
                                 {# Barra de edição dos PDFs (27/11/2026) — ver services/ajuizamento_pdf_service #}
                                 <div class="flex flex-wrap items-center gap-1.5 px-3 pt-3">
-                                    <template x-if="!reordenando">
-                                        <div class="flex flex-wrap items-center gap-1.5">
-                                            <span class="text-xs text-base-content/60 mr-1" x-text="marcadosLista().length ? marcadosLista().length + ' marcado(s):' : 'Marque arquivos para editar:'"></span>
-                                            <button type="button" class="btn btn-xs" :disabled="marcadosLista().length < 2 || opRodando" @click="abrirJuntar()"
-                                                    title="Une os arquivos marcados num só (marque 2 ou mais)">Juntar</button>
-                                            <button type="button" class="btn btn-xs" :disabled="marcadosLista().length !== 1 || opRodando" @click="abrirPaginas(marcadosLista()[0], 'dividir')"
-                                                    title="Divide o arquivo marcado em partes, escolhendo onde cortar">Dividir</button>
-                                            <button type="button" class="btn btn-xs" :disabled="marcadosLista().length !== 1 || opRodando" @click="abrirPaginas(marcadosLista()[0], 'extrair')"
-                                                    title="Tira algumas páginas do arquivo marcado para um arquivo novo">Extrair páginas</button>
-                                            <button type="button" class="btn btn-xs" :disabled="marcadosLista().length !== 1 || opRodando" @click="abrirPaginas(marcadosLista()[0], 'girar')"
-                                                    title="Gira ou exclui páginas do arquivo marcado">Girar/excluir páginas</button>
-                                            <button type="button" class="btn btn-xs" :disabled="!marcadosLista().length || opRodando" @click="abrirComprimir()"
-                                                    title="Reduz o tamanho (imagens a 150 dpi); acima de 9 MB, divide em partes">Comprimir</button>
-                                            <button type="button" class="btn btn-ghost btn-xs" x-show="marcadosLista().length" @click="limparMarcados()">Limpar seleção</button>
-                                        </div>
-                                    </template>
-                                    <template x-if="reordenando">
-                                        <span class="text-xs font-semibold">Use ▲ ▼ para mudar a ordem de envio ao e-proc — os arquivos serão renumerados.</span>
-                                    </template>
-                                    <div class="ml-auto flex items-center gap-1.5">
-                                        <span :class="opRodando ? '' : 'hidden'" class="loading loading-spinner loading-xs"></span>
-                                        <button type="button" class="btn btn-xs" x-show="!reordenando" :disabled="opRodando" @click="iniciarReordenar()"
-                                                title="Muda a ordem dos documentos (renumera os prefixos 00, 01, 02…)">Reordenar</button>
-                                        <button type="button" class="btn btn-xs btn-primary" x-show="reordenando" :disabled="opRodando || !ordemMudou()" @click="salvarOrdem()">Salvar ordem</button>
-                                        <button type="button" class="btn btn-xs btn-ghost" x-show="reordenando" :disabled="opRodando" @click="cancelarReordenar()">Cancelar</button>
-                                        <button type="button" class="btn btn-xs btn-outline" x-show="!reordenando" :disabled="!ultimaOp || opRodando" @click="abrirDesfazer()"
-                                                :title="ultimaOp ? 'Desfazer: ' + ultimaOp.descricao : 'Nenhuma operação para desfazer'">↶ Desfazer última operação</button>
+                                    <div class="flex flex-wrap items-center gap-1.5">
+                                        <span class="text-xs text-base-content/60 mr-1" x-text="marcadosLista().length ? marcadosLista().length + ' marcado(s):' : 'Marque arquivos para editar:'"></span>
+                                        <button type="button" class="btn btn-xs" :disabled="marcadosLista().length < 2 || opRodando" @click="abrirJuntar()"
+                                                title="Une os arquivos marcados num só (marque 2 ou mais)">Juntar</button>
+                                        <button type="button" class="btn btn-xs" :disabled="marcadosLista().length !== 1 || opRodando" @click="abrirPaginas(marcadosLista()[0], 'dividir')"
+                                                title="Divide o arquivo marcado em partes, escolhendo onde cortar">Dividir</button>
+                                        <button type="button" class="btn btn-xs" :disabled="marcadosLista().length !== 1 || opRodando" @click="abrirPaginas(marcadosLista()[0], 'extrair')"
+                                                title="Tira algumas páginas do arquivo marcado para um arquivo novo">Extrair páginas</button>
+                                        <button type="button" class="btn btn-xs" :disabled="marcadosLista().length !== 1 || opRodando" @click="abrirPaginas(marcadosLista()[0], 'girar')"
+                                                title="Gira ou exclui páginas do arquivo marcado">Girar/excluir páginas</button>
+                                        <button type="button" class="btn btn-xs" :disabled="!marcadosLista().length || opRodando" @click="abrirComprimir()"
+                                                title="Reduz o tamanho (imagens a 150 dpi); acima de 9 MB, divide em partes">Comprimir</button>
+                                        <button type="button" class="btn btn-ghost btn-xs" x-show="marcadosLista().length" @click="limparMarcados()">Limpar seleção</button>
                                     </div>
+                                </div>
+                                {# "Documentos a verificar" (07/12/2026): duas tabelas — anexos (vão
+                                   para o e-proc, nesta ordem; ▲▼ renumeram sozinhos) e a verificar
+                                   (marcador VERIFICAR no nome; não vão). #}
+                                <div class="flex items-center justify-between gap-2 px-4 pt-3">
+                                    <span class="text-sm font-semibold">Anexos do ajuizamento <span class="badge badge-sm badge-success" x-text="anexosLista().length"></span></span>
+                                    <span class="text-[11px] text-base-content/60">vão para o e-proc nesta ordem · ▲▼ mudam a ordem e renumeram sozinhos</span>
                                 </div>
                                 {% endif %}
                                 <div class="p-3 bg-base-100/70"><div class="overflow-x-auto rounded-lg border border-base-300 bg-base-100">
                                     <table class="table table-xs">
-                                        <thead><tr>{% if pagina %}<th class="w-8 px-1"></th>{% endif %}<th>Arquivo</th><th>Tipo no e-proc</th><th class="text-right">Tam.</th>
+                                        <thead><tr>{% if pagina %}<th class="w-14 px-1"></th>{% endif %}<th>Arquivo</th><th>Tipo no e-proc</th><th class="text-right">Tam.</th>
                                             <th class="w-8"></th></tr></thead>
                                         <tbody>
-                                            <template x-for="a in arquivos" :key="a.caminho">
+                                            <template x-for="(a, ia) in (modoPagina ? anexosLista() : arquivos)" :key="a.caminho">
                                                 <tr :data-caminho="a.caminho" :class="{'opacity-40': !a.incluir && visor !== a.caminho, 'opacity-70': !a.incluir && visor === a.caminho}"
                                                     :style="visor === a.caminho ? 'background: color-mix(in srgb, var(--accent) 22%, transparent); box-shadow: inset 4px 0 0 var(--accent); font-weight: 600' : ''">
                                                     {% if pagina %}
                                                     <td class="px-1 whitespace-nowrap">
-                                                        <input type="checkbox" class="checkbox checkbox-xs" x-show="!reordenando" x-model="a.marcado" title="Marcar para juntar, dividir, extrair, girar ou comprimir">
-                                                        <span x-show="reordenando" class="inline-flex flex-col">
-                                                            <button type="button" class="btn btn-ghost btn-xs h-4 min-h-0 px-1 leading-none" @click="moverArq(a, -1)" title="Subir">▲</button>
-                                                            <button type="button" class="btn btn-ghost btn-xs h-4 min-h-0 px-1 leading-none" @click="moverArq(a, 1)" title="Descer">▼</button>
+                                                        <span class="inline-flex items-center gap-0.5">
+                                                            <input type="checkbox" class="checkbox checkbox-xs" x-model="a.marcado" title="Marcar para juntar, dividir, extrair, girar ou comprimir">
+                                                            <template x-if="!a.peticao_inicial">
+                                                                <span class="inline-flex flex-col">
+                                                                    <button type="button" class="btn btn-ghost btn-xs h-4 min-h-0 px-1 leading-none" @click="moverAnexo(a, -1)"
+                                                                            :disabled="!podeSubir(a)" title="Subir">▲</button>
+                                                                    <button type="button" class="btn btn-ghost btn-xs h-4 min-h-0 px-1 leading-none" @click="moverAnexo(a, 1)"
+                                                                            :disabled="ia >= anexosLista().length - 1" title="Descer">▼</button>
+                                                                </span>
+                                                            </template>
+                                                            <template x-if="a.peticao_inicial">
+                                                                <span class="text-[10px] text-base-content/50 px-1" title="A petição inicial fica sempre em primeiro (00)">fixa</span>
+                                                            </template>
                                                         </span>
                                                     </td>
                                                     {% endif %}
@@ -182,14 +190,44 @@
                                                                 @click="abrirComprimir([a])" title="Acima de 9 MB — clique para comprimir">⚠ grande</button>
                                                         <span x-text="Math.round(a.tamanho / 1024) + ' KB'"></span>
                                                     </td>
-                                                    <td class="text-center px-1"><button type="button" x-show="a.incluir" class="btn btn-ghost btn-xs text-error px-1"
-                                                            @click="excluirArq(a)" title="Excluir do peticionamento (o arquivo continua na pasta; pode recuperar)">✕</button><button type="button" x-show="!a.incluir" class="btn btn-ghost btn-xs text-primary px-1"
+                                                    <td class="text-center px-1"><button type="button" x-show="a.incluir && !(modoPagina && a.peticao_inicial)" class="btn btn-ghost btn-xs text-error px-1"
+                                                            @click="excluirArq(a)" :title="modoPagina ? 'Tirar do ajuizamento (vai para Documentos a verificar)' : 'Excluir do peticionamento (o arquivo continua na pasta; pode recuperar)'">✕</button><button type="button" x-show="!a.incluir" class="btn btn-ghost btn-xs text-primary px-1"
                                                             @click="recuperarArq(a)" title="Recuperar (volta a ser enviado ao e-proc)">↶</button></td>
                                                 </tr>
                                             </template>
                                         </tbody>
                                     </table>
                                 </div></div>
+                                {% if pagina %}
+                                <div class="flex items-center justify-between gap-2 px-4 pt-1">
+                                    <span class="text-sm font-semibold">Documentos a verificar <span class="badge badge-sm badge-warning" x-text="verificarLista().length"></span></span>
+                                    <span class="text-[11px] text-base-content/60">NÃO vão para o e-proc · use "↑ Incluir" para levar um documento aos anexos</span>
+                                </div>
+                                <div class="p-3 bg-base-100/70"><div class="overflow-x-auto rounded-lg border border-dashed border-warning/60 bg-base-100">
+                                    <table class="table table-xs">
+                                        <tbody>
+                                            <template x-for="a in verificarLista()" :key="a.caminho">
+                                                <tr :data-caminho="a.caminho"
+                                                    :style="visor === a.caminho ? 'background: color-mix(in srgb, var(--accent) 22%, transparent); box-shadow: inset 4px 0 0 var(--accent); font-weight: 600' : ''">
+                                                    <td class="px-1 w-14"><input type="checkbox" class="checkbox checkbox-xs" x-model="a.marcado" title="Marcar para juntar, dividir, extrair, girar ou comprimir"></td>
+                                                    <td>
+                                                        <a :href="linkArquivo(a)" class="link link-hover font-mono text-[11px]"
+                                                           @click.prevent="ver(a)" title="Abrir no visualizador ao lado" x-text="a.nome"></a>
+                                                    </td>
+                                                    <td class="text-right text-[11px] whitespace-nowrap" x-text="Math.round(a.tamanho / 1024) + ' KB'"></td>
+                                                    <td class="text-right whitespace-nowrap">
+                                                        <button type="button" class="btn btn-xs btn-outline btn-primary" @click="abrirIncluir(a)" :disabled="opRodando"
+                                                                title="Levar para os anexos do ajuizamento (você escolhe a posição)">↑ Incluir</button>
+                                                    </td>
+                                                </tr>
+                                            </template>
+                                            <tr x-show="!verificarLista().length">
+                                                <td colspan="4" class="text-xs text-base-content/50 text-center py-3">Nenhum documento a verificar.</td>
+                                            </tr>
+                                        </tbody>
+                                    </table>
+                                </div></div>
+                                {% endif %}
                             </section>
 
                             <!-- Processo -->

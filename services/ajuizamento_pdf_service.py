@@ -353,28 +353,69 @@ def _partes_por_tamanho(arquivo: Path) -> list[list[int]]:
     return partes
 
 
-def reordenar(paj_norm: str, ordem: list[str]) -> dict:
-    """Renumera os prefixos ("00 - ", "01 - "…) na ordem dada — é a ordem de
-    envio ao e-proc. `ordem` tem de conter todos os PDFs da pasta."""
+# "Documentos a verificar" (07/12/2026): marcador no NOME do arquivo, o mesmo
+# que a skill de organização já usa ("17 - VERIFICAR HISCRE ..."). Anexos do
+# ajuizamento: "NN - nome" (00, 01, 02... = ordem de envio). A verificar:
+# "VERIFICAR - nome" (sem número; não vão para o e-proc).
+_RE_VERIFICAR = re.compile(r"^\s*(?:\d+(?:\.\d+)*\s*-\s*)?VERIFICAR\b\s*-?\s*")
+
+
+def e_verificar(nome: str) -> bool:
+    return bool(_RE_VERIFICAR.match(Path(nome).stem))
+
+
+def nome_base(nome: str) -> str:
+    """'17 - VERIFICAR - HISCRE.pdf' / '03 - HISCRE.pdf' → 'HISCRE'."""
+    stem = Path(nome).stem
+    m = _RE_VERIFICAR.match(stem)
+    if m:
+        return stem[m.end():].strip(" -") or stem
+    return separar_prefixo(nome)[1]
+
+
+def e_peticao_inicial(nome: str) -> bool:
+    n = re.sub(r"[_\s]+", " ", pis._norm(nome_base(nome)))
+    return bool(re.search(r"peticao ?inicial", n)) and not re.search(r"acao de|autos|interdicao|processo", n)
+
+
+def organizar(paj_norm: str, anexos: list[str], verificar: list[str]) -> dict:
+    """Renomeia a pasta Ajuizamento de uma vez: `anexos` (na ordem) viram
+    "00 - nome", "01 - nome"...; `verificar` vira "VERIFICAR - nome". A
+    petição inicial fica sempre em 00. As duas listas juntas têm de conter
+    todos os PDFs da pasta. Transacional, com histórico (Desfazer)."""
     pasta = _pasta_aj(paj_norm)
     atuais = sorted(p.name for p in pasta.glob("*.pdf"))
-    if sorted(ordem) != atuais:
-        raise ErroOperacao("A lista da nova ordem não confere com os arquivos da pasta — recarregue a página.")
-    largura = max(2, len(str(len(ordem) - 1)))
-    renomes, ocupados = {}, {p.name.lower() for p in pasta.iterdir() if p.name not in ordem}
-    for i, nome in enumerate(ordem):
-        _pref, resto = separar_prefixo(nome)
-        novo = _nome_valido(f"{i:0{largura}d} - {resto}", ocupados)
+    if sorted(list(anexos) + list(verificar)) != atuais or len(set(anexos) | set(verificar)) != len(atuais):
+        raise ErroOperacao("A lista de documentos não confere com os arquivos da pasta — recarregue a página.")
+    anexos = list(anexos)
+    pi = [n for n in anexos if e_peticao_inicial(n)]
+    if pi:  # petição inicial fixa no topo
+        anexos = pi[:1] + [n for n in anexos if n != pi[0]]
+    largura = max(2, len(str(max(len(anexos) - 1, 0))))
+    alvo = {}
+    for i, nome in enumerate(anexos):
+        alvo[nome] = f"{i:0{largura}d} - {nome_base(nome)}.pdf"
+    for nome in verificar:
+        alvo[nome] = f"VERIFICAR - {nome_base(nome)}.pdf"
+    ocupados = {p.name.lower() for p in pasta.iterdir() if p.name not in alvo}
+    renomes = {}
+    for nome in list(anexos) + list(verificar):
+        novo = _nome_valido(alvo[nome], ocupados)
         if novo != nome:
             renomes[nome] = novo
     if not renomes:
         return {"renomes": {}}
-    pasta_h, man = _abrir_historico(paj_norm, "reordenar", f"Reordenou {len(renomes)} arquivo(s)")
+    n_inc = sum(1 for n in anexos if e_verificar(n))
+    n_exc = sum(1 for n in verificar if not e_verificar(n))
+    partes = [f"{n_inc} incluído(s) no ajuizamento" if n_inc else "",
+              f"{n_exc} movido(s) para verificar" if n_exc else ""]
+    desc = "Organizou os documentos: " + (", ".join(x for x in partes if x) or "nova ordem dos anexos")
+    pasta_h, man = _abrir_historico(paj_norm, "organizar", desc)
     tx = _Transacao(pasta_h)
     try:
         temporarios = {}
         for antigo in renomes:  # 2 fases: evita colisão entre nomes antigos e novos
-            t = pasta / f"__reord__{len(temporarios)}.pdf"
+            t = pasta / f"__org__{len(temporarios)}.pdf"
             tx.mover(pasta / antigo, t)
             temporarios[antigo] = t
         for antigo, novo in renomes.items():
@@ -385,9 +426,16 @@ def reordenar(paj_norm: str, ordem: list[str]) -> dict:
         tx.reverter()
         raise
     conf = pis.ler_conferencia(paj_norm)
-    pis.gravar_conferencia(paj_norm, [renomes.get(n, n) for n in conf["excluidos"]],
+    # a exclusão agora é o próprio marcador VERIFICAR no nome — a lista
+    # antiga de excluídos é zerada para o que foi organizado aqui
+    pis.gravar_conferencia(paj_norm, [renomes.get(n, n) for n in conf["excluidos"] if n not in alvo],
                            {renomes.get(k, k): v for k, v in conf["tipos"].items()})
     return {"renomes": renomes}
+
+
+def reordenar(paj_norm: str, ordem: list[str]) -> dict:
+    """Compatibilidade: nova ordem com os "VERIFICAR" mantidos à parte."""
+    return organizar(paj_norm, [n for n in ordem if not e_verificar(n)], [n for n in ordem if e_verificar(n)])
 
 
 def desfazer(paj_norm: str) -> dict:
@@ -398,7 +446,7 @@ def desfazer(paj_norm: str) -> dict:
     pasta = _pasta_aj(paj_norm)
     tx = _Transacao(pasta_h)
     try:
-        if man["operacao"] == "reordenar":
+        if man["operacao"] in ("reordenar", "organizar"):
             if any(not (pasta / novo).exists() for novo in man["renomes"]):
                 raise ErroOperacao("Os arquivos mudaram depois da reordenação — não dá para desfazer automaticamente.")
             temporarios = {}

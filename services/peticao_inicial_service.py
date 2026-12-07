@@ -337,13 +337,28 @@ def _renomear_na_conferencia(paj_norm: str, trocas: list[dict]) -> None:
 def arquivos_conferidos(paj_norm: str) -> tuple[list[dict], list[dict]]:
     """(renomeados, arquivos): saneia os nomes para o e-proc e devolve os PDFs
     da pasta Ajuizamento com o estado da conferência aplicado (incluir/tipo)."""
+    from services import ajuizamento_pdf_service as pdfs
+
     renomeados = sanear_nomes_ajuizamento(paj_norm)
     _renomear_na_conferencia(paj_norm, renomeados)
     arquivos = listar_arquivos(paj_norm)
     conf = ler_conferencia(paj_norm)
-    fora = set(conf["excluidos"])
+    # "Documentos a verificar" (07/12/2026): o marcador VERIFICAR no nome é a
+    # exclusão do envio. Exclusões antigas (lista da conferência, feitas pelo ✕
+    # antes disso) viram VERIFICAR uma vez, automaticamente.
+    antigas = [a["nome"] for a in arquivos if a["nome"] in set(conf["excluidos"]) and not pdfs.e_verificar(a["nome"])]
+    if antigas:
+        with contextlib.suppress(Exception):
+            nomes = [a["nome"] for a in arquivos]
+            pdfs.organizar(paj_norm,
+                           [n for n in nomes if not pdfs.e_verificar(n) and n not in antigas],
+                           [n for n in nomes if pdfs.e_verificar(n) or n in antigas])
+            arquivos = listar_arquivos(paj_norm)
+            conf = ler_conferencia(paj_norm)
     for a in arquivos:
-        a["incluir"] = a["nome"] not in fora
+        a["verificar"] = pdfs.e_verificar(a["nome"])
+        a["incluir"] = not a["verificar"]
+        a["peticao_inicial"] = pdfs.e_peticao_inicial(a["nome"])
         if conf["tipos"].get(a["nome"]):
             a["tipo"] = conf["tipos"][a["nome"]]
     return renomeados, arquivos
