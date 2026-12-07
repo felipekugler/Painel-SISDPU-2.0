@@ -179,7 +179,7 @@ async def ajuizar(paj_norm: PajNorm, payload: dict = Body(default={})):
     o front só chama depois do clique explícito em "Prosseguir com ajuizamento"."""
     if peticao_inicial_service.inicial_ajuizada(paj_norm) and not payload.get("novo_ajuizamento"):
         return JSONResponse({"ok": False, "erro": "A petição inicial deste PAJ já consta como ajuizada e o novo ajuizamento não foi confirmado — nada foi feito."})
-    res = await eproc_peticao_inicial.ajuizar()
+    res = await eproc_peticao_inicial.ajuizar(peticao_inicial_service.nome_autor(paj_norm))
     if res.get("ok"):
         try:
             peticao_inicial_service.registrar_ajuizamento(paj_norm, res)

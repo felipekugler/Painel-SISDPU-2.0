@@ -1234,7 +1234,41 @@ async def retomar(plano: dict) -> dict:
                 await browser.close()
 
 
-async def ajuizar() -> dict:
+_JS_DADOS_FINALIZADO = """() => {
+    const t = id => ((document.getElementById(id)||{}).innerText||'').trim();
+    const txt = document.body.innerText;
+    const pega = (rot) => { const m = new RegExp(rot + '\\\\s*\\\\n\\\\s*([^\\\\n]+)').exec(txt); return m ? m[1].trim() : ''; };
+    return {numero: t('lblDesNumProcesso'), chave: t('lblDesChaveConsulta'),
+            classe: pega('Classe'), magistrado: pega('Magistrado'), texto: txt};
+}"""
+
+
+def _sem_acento(s: str) -> str:
+    import unicodedata
+    s = unicodedata.normalize("NFKD", s or "")
+    return re.sub(r"\s+", " ", "".join(c for c in s if not unicodedata.combining(c))).upper().strip()
+
+
+async def _ja_distribuido(ctx, autor_esperado: str) -> dict | None:
+    """O usuário clicou "Finalizar/Confirmar" à mão no e-proc (07/12/2026): a
+    aba preparada já virou "Processo distribuído". Lê nº/chave dessa tela, desde
+    que o autor seja o deste PAJ — assim o painel segue a rotina sem distribuir
+    de novo."""
+    alvo = _sem_acento(autor_esperado)
+    if not alvo:
+        return None
+    achados = []
+    for p in ctx.pages:
+        if "processo_finalizado" not in (p.url or ""):
+            continue
+        with contextlib.suppress(Exception):
+            d = await p.evaluate(_JS_DADOS_FINALIZADO)
+            if d.get("numero") and alvo in _sem_acento(d.pop("texto", "")):
+                achados.append(d)
+    return achados[-1] if len(achados) == 1 else None
+
+
+async def ajuizar(autor_esperado: str = "") -> dict:
     """Finalizar + "Confirmar ajuizamento" na aba preparada — DISTRIBUI o
     processo (irreversível). Devolve nº/chave/classe/magistrado."""
     async with ec._browser_lock:
@@ -1242,6 +1276,9 @@ async def ajuizar() -> dict:
         try:
             abas = _abas_etapa4(pagina_ref.context)
             if not abas:
+                ja = await _ja_distribuido(pagina_ref.context, autor_esperado)
+                if ja:
+                    return {"ok": True, "ja_distribuido": True, **ja}
                 return {"ok": False, "erro": "Aba da petição preparada não encontrada — prepare de novo."}
             if len(abas) > 1:
                 return {"ok": False, "erro": f"{len(abas)} abas de petição inicial abertas — feche as extras e prepare de novo."}

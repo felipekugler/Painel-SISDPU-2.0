@@ -1050,6 +1050,15 @@ def ajuizamento_anterior(paj_norm: str, movimentacoes: list[dict] | None = None)
             "processos": processos}
 
 
+def nome_autor(paj_norm: str) -> str:
+    """Nome do assistido (autor), como em montar_plano."""
+    try:
+        meta = json.loads((_pasta(paj_norm) / "metadata.json").read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return ""
+    return ((meta.get("sisdpu_raw") or {}).get("assistidos_pf") or [{}])[0].get("nome") or meta.get("assistido_caixa") or ""
+
+
 def inicial_ajuizada(paj_norm: str, movimentacoes: list[dict] | None = None) -> bool:
     return ajuizamento_anterior(paj_norm, movimentacoes) is not None
 
