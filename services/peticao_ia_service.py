@@ -103,8 +103,13 @@ def _nome_peticao_hoje() -> str:
     return f"Petição-{datetime.now().strftime('%d-%m-%Y')}"
 
 
-def iniciar(paj_norm: str, processo: str, prazo_ids: list[str], usar_teses: bool = False) -> dict:
-    """Valida e dispara a geração em background. Retorna {ok, status, erro?}."""
+def iniciar(paj_norm: str, processo: str, prazo_ids: list[str], usar_teses: bool = False,
+            orientacao: str = "", documentos: list[dict] | None = None) -> dict:
+    """Valida e dispara a geração em background. Retorna {ok, status, erro?}.
+    `orientacao`/`documentos` (08/12/2026): janela de opções do botão — mesma
+    orientação diretiva e mesma seleção de documentos (processo/PAJ) de
+    "Minutar petição › Petição com IA" (ver minuta_ia_service); o ato
+    referenciado do prazo continua sendo a base."""
     prazo_ids = [p for p in (prazo_ids or []) if p]
     if not prazo_ids:
         return {"ok": False, "erro": "Selecione ao menos um prazo antes de gerar a petição com IA."}
@@ -116,12 +121,16 @@ def iniciar(paj_norm: str, processo: str, prazo_ids: list[str], usar_teses: bool
     with _lock:
         _status[paj_norm] = {"status": "running", "erro": "", "iniciado_em": datetime.now().isoformat(timespec="seconds")}
 
-    t = threading.Thread(target=_gerar_worker, args=(paj_norm, processo, prazo_ids, usar_teses), daemon=True)
+    documentos = [d for d in (documentos or []) if isinstance(d, dict) and d.get("origem")]
+    t = threading.Thread(target=_gerar_worker,
+                         args=(paj_norm, processo, prazo_ids, usar_teses, (orientacao or "").strip(), documentos),
+                         daemon=True)
     t.start()
     return {"ok": True, "status": "running"}
 
 
-def _gerar_worker(paj_norm: str, processo: str, prazo_ids: list[str], usar_teses: bool = False) -> None:
+def _gerar_worker(paj_norm: str, processo: str, prazo_ids: list[str], usar_teses: bool = False,
+                  orientacao: str = "", documentos: list[dict] | None = None) -> None:
     from config import PAJS_DIR
 
     try:
@@ -151,7 +160,19 @@ def _gerar_worker(paj_norm: str, processo: str, prazo_ids: list[str], usar_teses
             if pdf_path.exists():
                 pdf_path.unlink()
 
-        prompt = _montar_prompt(paj_norm, atos, docx_path)
+        # Documentos escolhidos na janela de opções — mesma resolução (baixa do
+        # e-proc o que ainda não foi baixado) de "Minutar petição".
+        caminhos_docs: list[Path] = []
+        if documentos:
+            from services import minuta_ia_service
+            caminhos_docs = minuta_ia_service._resolver_documentos(
+                paj_norm, processo or atos[0].get("processo", ""), documentos)
+            if not caminhos_docs:
+                _falhar(paj_norm, "Não foi possível localizar nenhum dos documentos selecionados "
+                                   "(falha ao baixar do e-proc, ou arquivo do PAJ não existe mais em disco).")
+                return
+
+        prompt = _montar_prompt(paj_norm, atos, docx_path, orientacao=orientacao, caminhos_docs=caminhos_docs)
         # "Usar banco de teses" (19/10/2026): teses ativas no prompt; aqui a IA
         # gera o .docx, então o texto cadastrado de cada tese entra NO ARQUIVO,
         # no lugar da marca (inserir_teses_docx), antes do PDF — e o azul segue
@@ -471,8 +492,30 @@ def obter_qualificacao_principal(paj_norm: str) -> dict:
     }
 
 
-def _montar_prompt(paj_norm: str, atos: list[dict], docx_destino: Path) -> str:
+def _montar_prompt(paj_norm: str, atos: list[dict], docx_destino: Path, orientacao: str = "",
+                   caminhos_docs: list[Path] | None = None) -> str:
     ctx = _contexto_paj(paj_norm)
+
+    # Orientação diretiva (08/12/2026) — mesmo texto de minuta_ia_service, no
+    # início do prompt para pesar desde o começo do raciocínio.
+    bloco_orientacao = ""
+    if orientacao:
+        bloco_orientacao = (
+            "## ORIENTAÇÃO DIRETIVA DO DEFENSOR (leia com atenção — é uma decisão já "
+            "tomada pelo Defensor sobre o caso, não uma sugestão a ser questionada)\n"
+            f'"{orientacao}"\n\n'
+            "Direcione a redação conforme essa orientação, evitando desenvolver ou "
+            "sugerir abordagens que o Defensor já descartou. Se algo nos documentos "
+            "contradizer claramente a orientação, sinalize isso ENTRE COLCHETES no "
+            "texto da peça em vez de simplesmente ignorar ou seguir cegamente.\n\n"
+        )
+    bloco_docs = ""
+    if caminhos_docs:
+        from services import minuta_ia_service
+        bloco_docs = minuta_ia_service._bloco_documentos(
+            "Documentos adicionais selecionados pelo Defensor (o texto já está aqui — leia todos "
+            "antes de redigir; complementam o ato referenciado, que segue sendo o objeto da resposta)",
+            caminhos_docs) + "\n"
 
     blocos_ato = []
     for i, ato in enumerate(atos, start=1):
@@ -504,7 +547,8 @@ def _montar_prompt(paj_norm: str, atos: list[dict], docx_destino: Path) -> str:
 
     return (
         f"Redija uma petição respondendo ao(s) ato(s) processual(is) abaixo.\n\n"
-        "## Dados para qualificação, epígrafe e endereçamento\n"
+        + bloco_orientacao
+        + "## Dados para qualificação, epígrafe e endereçamento\n"
         f"- Assistido(a): {ctx['assistido'] or '(ver processo)'}"
         + (f", CPF {ctx['cpf']}" if ctx["cpf"] else "") + "\n"
         f"- Processo judicial: {processo} — partes: {partes}\n"
@@ -513,6 +557,7 @@ def _montar_prompt(paj_norm: str, atos: list[dict], docx_destino: Path) -> str:
         + bloco_mov
         + "\n"
         + "\n".join(blocos_ato)
+        + ("\n" + bloco_docs if bloco_docs else "")
         + "\n---\n\n"
         + _REGRAS_FORMATO
         + "\n---\n\n"

@@ -182,7 +182,9 @@ async def api_gerar_peticao_ia(paj_norm: str, request: Request):
     body = await request.json()
     processo = (body.get("processo") or "").strip()
     prazo_ids = body.get("prazo_ids") or []
-    res = peticao_ia_service.iniciar(paj_norm, processo, prazo_ids, usar_teses=bool(body.get("usar_teses")))
+    res = peticao_ia_service.iniciar(paj_norm, processo, prazo_ids, usar_teses=bool(body.get("usar_teses")),
+                                     orientacao=body.get("orientacao") or "",
+                                     documentos=body.get("documentos") or [])
     return JSONResponse(res, status_code=200 if res.get("ok") else 400)
 
 

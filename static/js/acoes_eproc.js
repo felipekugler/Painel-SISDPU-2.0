@@ -120,6 +120,10 @@ function acoesEprocBlock(cfg) {
         // "Gerar petição com IA" — responde ao(s) ato(s) referenciado(s) do(s)
         // prazo(s) marcados em "Selecione o(s) prazo(s)..." (ver peticao_ia_service).
         gerandoIA: false, erroGerarIA: '', _pollGerarIA: null,
+        // Janela de opções (08/12/2026): orientação diretiva + documentos do
+        // processo e do PAJ, como em "Minutar petição › Petição com IA".
+        modalIA: false, orientacaoIA: '', abaIA: 'processo', carregandoMovsIA: false,
+        uidIA: 'ia' + Math.random().toString(36).slice(2, 9),
         // "Usar banco de teses" (19/10/2026) — ver services/banco_teses_service.py.
         usarTeses: false,
         // "Inserir Tese" (20/10/2026): texto INTEGRAL de uma tese do Banco de
@@ -487,22 +491,68 @@ function acoesEprocBlock(cfg) {
         prazoIdsSelecionados() {
             return Object.keys(this.prazosSelecionados).filter((id) => this.prazosSelecionados[id]);
         },
+        processoIA() {
+            return this.processoSelecionado || (this.processos[0] && this.processos[0].numero) || '';
+        },
+        // Componentes das tabelas dentro da janela (montadas só com ela aberta)
+        _dataTabelaIA(qual) {
+            const wrap = document.getElementById(this.uidIA + '-' + qual);
+            const el = wrap && wrap.querySelector('[x-data]');
+            return el ? window.Alpine.$data(el) : null;
+        },
+        totalSelIA(qual) {
+            const d = this._dataTabelaIA(qual);
+            return d && d.selecionadosIA ? d.selecionadosIA.size : 0;
+        },
+        // O botão "Gerar petição com IA" abre a janela de opções; a geração
+        // de fato sai de confirmarGerarIA().
         async gerarPeticaoIA() {
             this.erroGerarIA = '';
-            const prazoIds = this.prazoIdsSelecionados();
-            if (!prazoIds.length) {
+            if (!this.prazoIdsSelecionados().length) {
                 this.erroGerarIA = 'Selecione ao menos um prazo em "Selecione o(s) prazo(s) a ser(em) '
                     + 'fechado(s)" antes de gerar a petição com IA — é o que ela vai responder.';
                 return;
             }
+            this.abaIA = this.processoIA() ? 'processo' : 'paj';
+            this.modalIA = true;
+            await this._carregarMovsIA();
+        },
+        async _carregarMovsIA() {
+            let d = null;
+            for (let i = 0; i < 20 && !(d = this._dataTabelaIA('paj')); i++) await new Promise((ok) => setTimeout(ok, 50));
+            if (!d || !this.pajNorm) return;
+            d.modoSelecao = true;
+            this.carregandoMovsIA = true;
+            try {
+                const j = await (await fetch('/api/paj/' + encodeURIComponent(this.pajNorm) + '/movimentacoes')).json();
+                if (j && j.ok !== false) {
+                    d.carregar({ movs: j.movimentacoes || [], anexos: j.anexos_sisdpu || [], pajNorm: this.pajNorm });
+                    d.modoSelecao = true;
+                }
+            } catch (e) { /* aba PAJ fica vazia; o resto segue */ }
+            finally { this.carregandoMovsIA = false; }
+        },
+        fecharModalIA() { this.modalIA = false; },
+        async confirmarGerarIA() {
+            this.erroGerarIA = '';
+            const prazoIds = this.prazoIdsSelecionados();
+            if (!prazoIds.length) { this.modalIA = false; return this.gerarPeticaoIA(); }
+            const dp = this._dataTabelaIA('processo'), dj = this._dataTabelaIA('paj');
+            const documentos = [
+                ...(dp && dp.selecionadosIA ? Array.from(dp.selecionadosIA.values()) : []),
+                ...(dj && dj.selecionadosIA ? Array.from(dj.selecionadosIA.values()) : []),
+            ];
+            this.modalIA = false;
             this.gerandoIA = true;
             try {
                 const resp = await fetch('/api/acoes-eproc/gerar-peticao-ia/' + encodeURIComponent(this.pajNorm), {
                     method: 'POST', headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
-                        processo: this.processoSelecionado || (this.processos[0] && this.processos[0].numero) || '',
+                        processo: this.processoIA(),
                         prazo_ids: prazoIds,
                         usar_teses: !!this.usarTeses,
+                        orientacao: (this.orientacaoIA || '').trim(),
+                        documentos,
                     }),
                 });
                 const j = await resp.json();

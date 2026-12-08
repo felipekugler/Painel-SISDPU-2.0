@@ -82,7 +82,7 @@
                     <!-- Ordem (pedido do Defensor, 20/10/2026): Gerar petição com IA ·
                          Usar banco de teses · Inserir Tese · Usar modelo · Incluir nos anexos. -->
                     <button type="button" class="btn btn-xs btn-outline gap-1" :disabled="gerandoIA || !pajNorm" @click="gerarPeticaoIA()"
-                            :title="!pajNorm ? 'Precisa de um PAJ vinculado (petição avulsa, só pelo número do processo, não tem onde salvar o arquivo gerado) — use Adicionar Externo.' : 'Redige uma petição respondendo ao(s) ato(s) referenciado(s) do(s) prazo(s) marcados acima, e a anexa como 1º documento (tipo Petição, sem sigilo).'">
+                            :title="!pajNorm ? 'Precisa de um PAJ vinculado (petição avulsa, só pelo número do processo, não tem onde salvar o arquivo gerado) — use Adicionar Externo.' : 'Abre as opções (orientação diretiva e documentos do processo/PAJ) e redige uma petição respondendo ao(s) ato(s) referenciado(s) do(s) prazo(s) marcados acima; a anexa como 1º documento (tipo Petição, sem sigilo).'">
                         <span x-show="gerandoIA" class="loading loading-spinner loading-xs"></span>
                         <span x-show="!gerandoIA">✨ Gerar petição com IA</span>
                         <span x-show="gerandoIA">Aguardando resposta da IA…</span>
@@ -630,4 +630,79 @@
             </div>
         </div>
     </div>
+    {# Janela de opções do "Gerar petição com IA" (08/12/2026) — mesma ideia de
+       "Minutar petição › Petição com IA" (partials/minuta_ia.html): orientação
+       diretiva + documentos do processo e do PAJ, com as MESMAS tabelas
+       compartilhadas em modo seleção. O ato referenciado do prazo segue sendo
+       a base; tudo aqui é opcional. Teleportada para o <body> (este bloco
+       aparece dentro de tabelas/modais em Retornos e Movimentar conjunto) e
+       montada só com a janela aberta (x-if). #}
+    <template x-teleport="body">
+        <dialog class="modal" :open="modalIA" @close="fecharModalIA()" @keydown.escape.prevent="fecharModalIA()">
+            <template x-if="modalIA">
+                <div class="modal-box max-w-6xl w-11/12">
+                    <div class="sticky -top-6 z-20 bg-base-100 -mx-6 -mt-6 px-6 pt-6 pb-2 mb-1 border-b border-base-200">
+                        <div class="flex items-center gap-2 flex-wrap">
+                            <h3 class="font-bold text-lg mr-auto">Gerar petição com IA — opções</h3>
+                            <span class="text-xs text-base-content/50"
+                                  x-text="(totalSelIA('processo') + totalSelIA('paj')) + ' documento(s) selecionado(s)'"></span>
+                            <button type="button" class="btn btn-sm btn-ghost" @click="fecharModalIA()">Cancelar</button>
+                            <button type="button" class="btn btn-sm btn-primary" :disabled="gerandoIA" @click="confirmarGerarIA()">
+                                ✨ Gerar petição
+                            </button>
+                        </div>
+                    </div>
+                    <p class="text-xs text-base-content/60 mb-3">
+                        A petição responde ao(s) ato(s) referenciado(s) do(s) prazo(s) marcado(s)
+                        (<span x-text="prazoIdsSelecionados().length"></span>). A orientação e os documentos
+                        abaixo são opcionais e servem para direcionar a redação.
+                    </p>
+
+                    <label class="form-control mb-3">
+                        <span class="label-text text-xs mb-1">Orientação diretiva para esta petição (opcional)</span>
+                        <textarea x-model="orientacaoIA" rows="3"
+                                  class="textarea textarea-bordered textarea-sm text-xs"
+                                  placeholder="Ex.: concorde com o laudo, mas impugne a DII; peça a juntada do documento X; não mencione Y"></textarea>
+                    </label>
+
+                    <label class="flex items-center gap-2 mb-3 cursor-pointer w-fit"
+                           title="A IA confere as teses ativas do Banco de teses e insere, em azul, as que se aplicarem ao caso">
+                        <input type="checkbox" class="checkbox checkbox-sm checkbox-primary" x-model="usarTeses">
+                        <span class="text-sm">Usar banco de teses</span>
+                    </label>
+
+                    <p class="text-xs text-base-content/50 mb-2">
+                        Clique no badge de um documento para selecioná-lo para a IA; clique de novo para desmarcar.
+                    </p>
+                    <div role="tablist" class="tabs tabs-boxed tabs-sm mb-3 w-fit">
+                        <a role="tab" class="tab" :class="abaIA === 'processo' ? 'tab-active' : ''" @click="abaIA = 'processo'">
+                            Processo Judicial
+                            <span class="badge badge-xs badge-primary ml-1" x-show="totalSelIA('processo')" x-text="totalSelIA('processo')"></span>
+                        </a>
+                        <a role="tab" class="tab" :class="abaIA === 'paj' ? 'tab-active' : ''" @click="abaIA = 'paj'">
+                            PAJ (SISDPU)
+                            <span class="badge badge-xs badge-primary ml-1" x-show="totalSelIA('paj')" x-text="totalSelIA('paj')"></span>
+                        </a>
+                    </div>
+
+                    <div x-show="abaIA === 'processo'" :id="uidIA + '-processo'">
+                        <div class="text-sm text-base-content/50 text-center py-6" x-show="!processoIA()">
+                            Nenhum processo judicial selecionado.
+                        </div>
+                        <div x-show="processoIA()" x-data="eventosProcessoBlock({ modoSelecao: true })" x-init="carregar(processoIA())">
+                            {% include "partials/eventos_processo_tabela.html" %}
+                        </div>
+                    </div>
+
+                    <div x-show="abaIA === 'paj'" :id="uidIA + '-paj'">
+                        <div class="text-xs text-base-content/50 flex items-center gap-2 mb-2" x-show="carregandoMovsIA">
+                            <span class="loading loading-spinner loading-xs"></span> Carregando movimentações do PAJ…
+                        </div>
+                        {% include "partials/movimentacoes_tabela.html" %}
+                    </div>
+                </div>
+            </template>
+            <form method="dialog" class="modal-backdrop"><button type="button" @click="fecharModalIA()">fechar</button></form>
+        </dialog>
+    </template>
 </div>
