@@ -73,6 +73,13 @@ async def esisrec_abrir(numero: str):
     return JSONResponse(await esisrec_client.abrir_processo(numero, usuario, senha))
 
 
+@router.post("/api/esisrec/entrar")
+async def esisrec_entrar():
+    """Login pela janela visível quando o reCAPTCHA recusa o login automático."""
+    usuario, senha = _credenciais_sat()
+    return JSONResponse(await esisrec_client.entrar_pela_janela(usuario, senha))
+
+
 # --- "Baixar Extrato de Processo CRPS" (menu Consultas da página do PAJ) -----
 # Ver services/extrato_crps_service.py.
 from fastapi.responses import FileResponse  # noqa: E402

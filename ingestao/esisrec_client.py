@@ -107,7 +107,67 @@ def _logado(url: str) -> bool:
     return "esisrec.inss.gov.br" in u and "/cas/" not in u and "gerid" not in u
 
 
-async def _garantir_login(page, usuario: str, senha: str, timeout_s: int = 180) -> bool:
+_RE_BLOQUEIO = re.compile(r"bloquead\w* pelo recaptcha", re.I)
+_SITEKEY_GERID = "6LeZDCEmAAAAADB5VeXJBWmecPQVEvYKo9A293v7"  # data-sitekey do botão Entrar
+
+
+async def _bloqueado_recaptcha(page) -> bool:
+    with contextlib.suppress(Exception):
+        return bool(_RE_BLOQUEIO.search(await page.evaluate("document.body.innerText") or ""))
+    return False
+
+
+# Token do reCAPTCHA posto no formulário e enviado como o callback onSubmit do
+# GERID faz ($('#fm1').submit()) — confirmado no HTML do login em 09/12/2026.
+_JS_ENVIAR_COM_TOKEN = r"""(token)=>{
+  const f=document.getElementById('fm1');
+  if(!f) return false;
+  let ts=[...f.querySelectorAll('textarea[name="g-recaptcha-response"]')];
+  if(!ts.length){ const t=document.createElement('textarea'); t.name='g-recaptcha-response';
+    t.style.display='none'; f.appendChild(t); ts=[t]; }
+  ts.forEach(t=>{ t.value=token; });
+  HTMLFormElement.prototype.submit.call(f);
+  return true;
+}"""
+
+
+async def _login_capsolver(page, usuario: str, senha: str) -> tuple[bool, str]:
+    """Login do GERID com o token do reCAPTCHA Enterprise pedido ao CapSolver
+    (mesmo serviço já usado no CAPTCHA do SAT). Só saem do painel o endereço
+    da página, a chave PÚBLICA do site e a ação ("LOGIN"). Retorna (logou, erro)."""
+    from ingestao import captcha_solver
+
+    erro = ""
+    for _ in range(2):
+        await page.goto(ESISREC_LOGIN_URL, wait_until="domcontentloaded", timeout=60000)
+        await page.wait_for_timeout(800)
+        if _logado(page.url):
+            return True, ""
+        sitekey = _SITEKEY_GERID
+        with contextlib.suppress(Exception):
+            sitekey = await page.evaluate(
+                "()=>{const b=document.querySelector('#fm1 [data-sitekey]');return b?b.dataset.sitekey:''}") or sitekey
+        res = await captcha_solver.resolver_recaptcha_v3_enterprise(
+            "https://geridinss.dataprev.gov.br/cas/login", sitekey, "LOGIN",
+            api_domain="www.recaptcha.net")
+        if not res.get("ok"):
+            return False, res.get("erro") or "falha no CapSolver"
+        with contextlib.suppress(Exception):
+            await page.evaluate(sat_client._JS_FILL_LOGIN_GERID, [usuario, senha])
+        await page.wait_for_timeout(300)
+        with contextlib.suppress(Exception):
+            await page.evaluate(_JS_ENVIAR_COM_TOKEN, res["token"])
+        with contextlib.suppress(Exception):
+            await page.wait_for_load_state("domcontentloaded", timeout=30000)
+        if await _garantir_login(page, "", "", timeout_s=20, parar_se_bloqueado=True):
+            return True, ""
+        erro = ("o GERID recusou também o token do CapSolver" if await _bloqueado_recaptcha(page)
+                else "o login não foi concluído")
+    return False, erro
+
+
+async def _garantir_login(page, usuario: str, senha: str, timeout_s: int = 180,
+                          parar_se_bloqueado: bool = False) -> bool:
     """`page` já navegou para o e-Sisrec; se caiu no CAS, preenche com as
     credenciais do SAT (cofre) — ou espera o login manual na janela."""
     if _logado(page.url):
@@ -118,6 +178,8 @@ async def _garantir_login(page, usuario: str, senha: str, timeout_s: int = 180) 
     while time.monotonic() - ini < timeout_s:
         if _logado(page.url):
             return True
+        if login_enviado and parar_se_bloqueado and await _bloqueado_recaptcha(page):
+            return False
         with contextlib.suppress(Exception):
             if (not login_enviado and usuario and senha
                     and await page.evaluate(sat_client._JS_TEM_LOGIN_GERID)):
@@ -309,16 +371,136 @@ async def _pagina_headless():
             cdp = await ctx.new_cdp_session(page)
             await cdp.send("Network.setUserAgentOverride",
                            {"userAgent": ua.replace("HeadlessChrome", "Chrome")})
+    await _restaurar_sessao(ctx)
     _hl.update(pw=pw, ctx=ctx, page=page, numero=None, uso=time.monotonic())
     asyncio.get_running_loop().create_task(_vigia_ociosidade())
     return page
 
 
+# --- Sessão do GERID reaproveitada (09/12/2026) -------------------------------
+# O login do GERID tem reCAPTCHA Enterprise invisível (nota por "risco"). Muitos
+# logins seguidos do mesmo navegador derrubam a nota e o GERID passa a recusar
+# com "Requisição bloqueada pelo reCAPTCHA" — visto ao vivo: a 1ª consulta do
+# dia passou, as seguintes não. Por isso o painel evita logar de novo:
+#  1. guarda os cookies do GERID/e-Sisrec (inclusive os de sessão, que o
+#     Chromium descarta ao fechar) e os repõe ao reabrir o headless;
+#  2. se a janela VISÍVEL do e-Sisrec estiver logada, usa a sessão dela;
+#  3. bloqueado mesmo assim → a tela oferece "Entrar pela janela do e-Sisrec"
+#     (`entrar_pela_janela`): o Defensor clica em Entrar (clique humano) e a
+#     sessão é copiada para o headless.
+_SESSAO_ARQ = _PROFILE_HEADLESS / "sessao_gerid.json"
+_DOMINIOS_SESSAO = ("geridinss.dataprev.gov.br", "esisrec.inss.gov.br")
+
+
+class EsisrecCaptcha(EsisrecErro):
+    """Login recusado pelo reCAPTCHA do GERID — oferecer o login pela janela."""
+
+
+def _cookies_sessao(cookies: list) -> list:
+    return [c for c in cookies
+            if any((c.get("domain") or "").lstrip(".").endswith(d) for d in _DOMINIOS_SESSAO)]
+
+
+async def _salvar_sessao(ctx) -> None:
+    import json
+
+    with contextlib.suppress(Exception):
+        cookies = _cookies_sessao(await ctx.cookies())
+        if cookies:
+            _SESSAO_ARQ.write_text(json.dumps(cookies), encoding="utf-8")
+
+
+async def _restaurar_sessao(ctx) -> None:
+    import json
+
+    with contextlib.suppress(Exception):
+        if _SESSAO_ARQ.exists():
+            agora = time.time()
+            cookies = [c for c in json.loads(_SESSAO_ARQ.read_text(encoding="utf-8"))
+                       if not (c.get("expires", -1) not in (-1, None) and c["expires"] < agora)]
+            if cookies:
+                await ctx.add_cookies(cookies)
+
+
+async def _cookies_da_janela() -> list:
+    """Cookies do GERID e do e-Sisrec da janela VISÍVEL, se estiver aberta.
+    Vão os dois: visto ao vivo (09/12/2026) que o TGC do CAS da janela já
+    expirara enquanto a sessão do e-Sisrec (JSESSIONID) seguia válida — só o
+    TGC caía de novo no login."""
+    if not _porta_aberta(_CDP_PORT):
+        return []
+    pw = await async_playwright().start()
+    try:
+        browser = await pw.chromium.connect_over_cdp(f"http://127.0.0.1:{_CDP_PORT}")
+        try:
+            ctx = browser.contexts[0] if browser.contexts else None
+            cookies = _cookies_sessao(await ctx.cookies()) if ctx else []
+        finally:
+            with contextlib.suppress(Exception):
+                await browser.close()  # só desconecta (CDP); a janela continua
+    except Exception:  # noqa: BLE001
+        cookies = []
+    finally:
+        with contextlib.suppress(Exception):
+            await pw.stop()
+    return cookies
+
+
+async def _abrir_ja_logado(page) -> bool:
+    """Abre o e-Sisrec pela página inicial (não pelo login do CAS): com a
+    sessão do e-Sisrec viva entra direto; sem ela, o e-Sisrec manda ao CAS,
+    que com TGC válido devolve logado — tudo sem tela de login/reCAPTCHA."""
+    with contextlib.suppress(Exception):
+        await page.goto(ESISREC_HOME, wait_until="domcontentloaded", timeout=60000)
+    # A raiz /esisrec/ ainda NÃO é "logado": ela redireciona (ao painel de
+    # entrada ou ao CAS) logo depois de carregar. Considerar a raiz fazia a busca
+    # rodar no meio do redirecionamento ("Caixa de pesquisa não encontrada",
+    # 09/12/2026). Logado = alguma tela interna (/pages/) já carregada.
+    for _ in range(40):
+        url = page.url
+        if _logado(url) and "/pages/" in url:
+            with contextlib.suppress(Exception):
+                await page.wait_for_load_state("domcontentloaded", timeout=15000)
+            return True
+        with contextlib.suppress(Exception):
+            if "/cas/" in url and await page.evaluate(sat_client._JS_TEM_LOGIN_GERID):
+                return False
+        await page.wait_for_timeout(500)
+    return False
+
+
+async def _tentar_sessao_da_janela(page) -> bool:
+    cookies = await _cookies_da_janela()
+    if not cookies:
+        return False
+    with contextlib.suppress(Exception):
+        await page.context.add_cookies(cookies)
+    return await _abrir_ja_logado(page)
+
+
 async def _garantir_sessao(page, usuario: str, senha: str) -> None:
-    if not _logado(page.url):
+    # Sessão guardada (cookies restaurados) ou da janela visível: sem login.
+    if not _logado(page.url) and not await _abrir_ja_logado(page):
+        if await _tentar_sessao_da_janela(page):
+            await _salvar_sessao(page.context)
+            return
+    if _logado(page.url):
+        return
+    # Sem sessão guardada e sem credencial (cofre trancado): o login só pode
+    # ser feito pela janela visível.
+    if not (usuario and senha):
+        raise EsisrecCaptcha(
+            "Cofre trancado ou sem credencial do SAT Central, e sem sessão do GERID guardada. "
+            "Desbloqueie o cofre e consulte de novo, ou clique em \"Entrar pela janela do e-Sisrec\" "
+            "e faça o login nela.")
+    if "/cas/" not in page.url:
         await page.goto(ESISREC_LOGIN_URL, wait_until="domcontentloaded", timeout=60000)
         await page.wait_for_timeout(1000)
-    if not await _garantir_login(page, usuario, senha, timeout_s=60):
+    logou = await _garantir_login(page, usuario, senha, timeout_s=60, parar_se_bloqueado=True)
+    erro_cs = ""
+    if not logou and await _bloqueado_recaptcha(page):
+        logou, erro_cs = await _login_capsolver(page, usuario, senha)
+    if not logou:
         # Diz ONDE parou (captcha, senha recusada, 2FA…) em vez da frase genérica
         # — perfil novo do Painel 2.0 falhava sem pista (13/10/2026).
         tela, desafio = "", False
@@ -327,10 +509,18 @@ async def _garantir_sessao(page, usuario: str, senha: str) -> None:
         with contextlib.suppress(Exception):
             desafio = await page.evaluate("""() => [...document.querySelectorAll('iframe')]
                 .some(f => /recaptcha\\/api2\\/bframe|hcaptcha/.test(f.src || '') && f.offsetParent !== null)""")
+        if re.search(r"bloquead\w* pelo recaptcha", tela, re.I):
+            raise EsisrecCaptcha(
+                "O GERID recusou o login automático pelo reCAPTCHA"
+                + (f" e a resolução pelo CapSolver falhou ({erro_cs})" if erro_cs else "")
+                + ". Na tela \"Consultar e-Sisrec\", clique em "
+                "\"Entrar pela janela do e-Sisrec\": a janela abre com CPF e senha preenchidos — basta "
+                "clicar em Entrar nela, e a consulta continua sozinha.")
         raise EsisrecErro(
             "Não foi possível logar no e-Sisrec (GERID) com a credencial do SAT Central."
             + (" O GERID pediu o desafio do captcha (verificação de robô)." if desafio else "")
             + f" Página: {page.url}" + (f" — tela: {tela}" if tela else ""))
+    await _salvar_sessao(page.context)
 
 
 async def _buscar(page, numero: str, usuario: str, senha: str) -> None:
@@ -359,6 +549,7 @@ async def _buscar(page, numero: str, usuario: str, senha: str) -> None:
         await page.wait_for_timeout(500)
         if "/pages/processo/manter_processo" in page.url:
             _hl["numero"] = numero
+            await _salvar_sessao(page.context)
             return
         if not _logado(page.url) and tentativa == 0:
             continue
@@ -433,9 +624,6 @@ async def consultar(numero: str, usuario: str, senha: str) -> dict:
     numero_limpo = re.sub(r"\D", "", numero or "")
     if not numero_limpo:
         return {"ok": False, "erro": "Número vazio."}
-    if not (usuario and senha):
-        return {"ok": False, "erro": "Cofre trancado ou sem credencial do SAT Central — "
-                                     "desbloqueie o cofre e consulte de novo."}
     async with _hl_lock:
         try:
             page = await _pagina_headless()
@@ -458,7 +646,7 @@ async def consultar(numero: str, usuario: str, senha: str) -> dict:
             dados.update(eventos=eventos, busca=numero_limpo, url=page.url)
             return {"ok": True, **dados}
         except EsisrecErro as e:
-            return {"ok": False, "erro": str(e)}
+            return {"ok": False, "erro": str(e), "captcha": isinstance(e, EsisrecCaptcha)}
         except Exception as e:  # noqa: BLE001
             await _fechar_headless()  # estado desconhecido → recomeça na próxima
             return {"ok": False, "erro": f"{type(e).__name__}: {e}"[:300]}
@@ -490,8 +678,6 @@ async def baixar_documento(numero: str, evento: str, idx: int, pagina: str,
     numero_limpo = re.sub(r"\D", "", numero or "")
     if not re.fullmatch(r"\d{1,5}", str(evento or "")):
         raise EsisrecErro("Referência de documento inválida.")
-    if not (usuario and senha):
-        raise EsisrecErro("Cofre trancado ou sem credencial do SAT Central.")
     async with _hl_lock:
         try:
             page = await _pagina_headless()
@@ -561,8 +747,6 @@ async def baixar_extrato(numero: str, usuario: str, senha: str) -> tuple[bytes, 
     numero_limpo = re.sub(r"\D", "", numero or "")
     if not numero_limpo:
         raise EsisrecErro("Número vazio.")
-    if not (usuario and senha):
-        raise EsisrecErro("Cofre trancado ou sem credencial do SAT Central.")
     async with _hl_lock:
         try:
             page = await _pagina_headless()
@@ -622,6 +806,114 @@ async def baixar_extrato(numero: str, usuario: str, senha: str) -> tuple[bytes, 
         except Exception as e:  # noqa: BLE001
             await _fechar_headless()
             raise EsisrecErro(f"{type(e).__name__}: {e}"[:300]) from e
+
+
+async def entrar_pela_janela(usuario: str = "", senha: str = "", espera_s: int = 180) -> dict:
+    """Plano B do reCAPTCHA: abre a tela de login do GERID na janela VISÍVEL
+    do e-Sisrec com CPF e senha já preenchidos, mas NÃO clica em Entrar — o
+    clique é do Defensor (o reCAPTCHA aceita a interação humana). Espera o
+    login; a consulta seguinte copia a sessão da janela para o headless."""
+    pw = await async_playwright().start()
+    browser = None
+    try:
+        await _ensure_chromium(pw)
+        browser = await pw.chromium.connect_over_cdp(f"http://127.0.0.1:{_CDP_PORT}")
+        ctx = browser.contexts[0] if browser.contexts else await browser.new_context()
+        page = (next((p for p in ctx.pages if "esisrec" in p.url or "geridinss" in p.url), None)
+                or next((p for p in ctx.pages if p.url in ("about:blank", "")), None)
+                or await ctx.new_page())
+        with contextlib.suppress(Exception):
+            await page.bring_to_front()
+        await _maximizar(page)
+        if not _logado(page.url) and not await _abrir_ja_logado(page):
+            if "/cas/" not in page.url:
+                await page.goto(ESISREC_LOGIN_URL, wait_until="domcontentloaded", timeout=60000)
+                await page.wait_for_timeout(1200)
+        if not _logado(page.url) and usuario and senha:
+            with contextlib.suppress(Exception):
+                if await page.evaluate(sat_client._JS_TEM_LOGIN_GERID):
+                    await page.evaluate(sat_client._JS_FILL_LOGIN_GERID, [usuario, senha])
+                    await page.locator("#fm1 button.g-recaptcha, #fm1 button[type=submit]").first.focus()
+        ini = time.monotonic()
+        while not _logado(page.url) and time.monotonic() - ini < espera_s:
+            with contextlib.suppress(Exception):  # 2FA, se um dia o GERID exigir
+                if await page.evaluate(sat_client._JS_TEM_2FA_GERID):
+                    await sat_client._preencher_2fa(page)
+            await page.wait_for_timeout(1000)
+        if not _logado(page.url):
+            return {"ok": False, "erro": "O login na janela do e-Sisrec não foi concluído a tempo."}
+        return {"ok": True}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "erro": f"{type(e).__name__}: {e}"[:300]}
+    finally:
+        if browser is not None:
+            with contextlib.suppress(Exception):
+                await browser.close()
+        with contextlib.suppress(Exception):
+            await pw.stop()
+
+
+# --- Sessão mantida viva (09/12/2026) ------------------------------------------
+# Login novo só quando a sessão do e-Sisrec expira de fato: enquanto o painel
+# está aberto, um GET leve na página inicial a cada _KEEPALIVE_S renova o
+# tempo de inatividade da sessão guardada. Menos logins = reCAPTCHA tranquilo.
+_KEEPALIVE_S = 8 * 60
+
+
+async def _manter_sessao_viva() -> bool:
+    """Um "toque" na sessão. True se continua logada."""
+    import json
+
+    import httpx
+
+    if _hl.get("ctx") is not None:  # headless aberto: toca por ele
+        async with _hl_lock:
+            ctx = _hl.get("ctx")
+            if ctx is None:
+                return False
+            r = await ctx.request.get(ESISREC_HOME, max_redirects=0, fail_on_status_code=False)
+            vivo = r.status == 200 or (r.status in (301, 302, 303)
+                                       and "/cas/" not in (r.headers.get("location") or ""))
+            if vivo:
+                await _salvar_sessao(ctx)
+            return vivo
+    if not _SESSAO_ARQ.exists():
+        return False
+    cookies = json.loads(_SESSAO_ARQ.read_text(encoding="utf-8"))
+    agora = time.time()
+    jar = {c["name"]: c["value"] for c in cookies
+           if (c.get("domain") or "").lstrip(".").endswith("esisrec.inss.gov.br")
+           and "/esisrec".startswith((c.get("path") or "/").rstrip("/") or "/")
+           and not (c.get("expires", -1) not in (-1, None) and c["expires"] < agora)}
+    if not jar:
+        return False
+    ua = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+          "(KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36")
+    import ssl
+
+    tls = ssl.create_default_context()
+    tls.set_ciphers("DEFAULT:@SECLEVEL=1")  # o e-Sisrec recusa o handshake no nível padrão do Python
+    async with httpx.AsyncClient(timeout=30, follow_redirects=False, verify=tls,
+                                 headers={"User-Agent": ua}) as cli:
+        r = await cli.get(ESISREC_HOME, cookies=jar)
+    vivo = r.status_code == 200 or (r.status_code in (301, 302, 303)
+                                    and "/cas/" not in (r.headers.get("location") or ""))
+    novos = {k: v for k, v in r.cookies.items()}
+    if vivo and novos:  # servidor renovou algum cookie → atualiza o guardado
+        for c in cookies:
+            if c["name"] in novos and "esisrec" in (c.get("domain") or ""):
+                c["value"] = novos[c["name"]]
+        with contextlib.suppress(Exception):
+            _SESSAO_ARQ.write_text(json.dumps(cookies), encoding="utf-8")
+    return vivo
+
+
+async def laco_manter_sessao() -> None:
+    """Startup do painel: mantém a sessão do e-Sisrec viva enquanto houver uma."""
+    while True:
+        await asyncio.sleep(_KEEPALIVE_S)
+        with contextlib.suppress(Exception):
+            await _manter_sessao_viva()
 
 
 async def fechar_headless() -> None:

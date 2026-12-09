@@ -45,8 +45,21 @@
 
   <div class="px-8 pb-8 flex-1 flex flex-col gap-6">
 
-    <template x-if="erro && !carregando">
-      <div class="alert alert-error text-sm"><span x-text="erro"></span></div>
+    <template x-if="erro && !carregando && !entrando">
+      <div class="alert alert-error text-sm flex flex-wrap items-center gap-3">
+        <span class="flex-1" x-text="erro"></span>
+        <button type="button" class="btn btn-sm" x-show="captcha" @click="entrarPelaJanela()">
+          Entrar pela janela do e-Sisrec
+        </button>
+      </div>
+    </template>
+
+    <template x-if="entrando">
+      <div class="bg-base-200 rounded-lg border border-base-300 p-10 text-center">
+        <span class="loading loading-spinner loading-sm mr-2"></span>
+        Aguardando o login na janela do e-Sisrec…
+        <div class="text-xs mt-2 text-base-content/60">CPF e senha já estão preenchidos lá — clique em <strong>Entrar</strong> na janela. A consulta continua sozinha em seguida.</div>
+      </div>
     </template>
 
     <template x-if="!resultado && !carregando && !erro">
@@ -150,6 +163,7 @@
 function esisrecConsultarApp() {
   return {
     numero: '', carregando: false, abrindo: false, erro: '', resultado: null,
+    captcha: false, entrando: false,
 
     async init() {
       const num = new URLSearchParams(window.location.search).get('numero');
@@ -159,17 +173,32 @@ function esisrecConsultarApp() {
     async buscar() {
       const n = (this.numero || '').replace(/\D/g, '');
       if (!n) { this.erro = 'Informe o protocolo, CPF ou NB.'; return; }
-      this.carregando = true; this.erro = ''; this.resultado = null;
+      this.carregando = true; this.erro = ''; this.captcha = false; this.resultado = null;
       history.replaceState(null, '', '?numero=' + n);
       try {
         const r = await fetch('/api/esisrec/consultar?numero=' + encodeURIComponent(n));
         const d = await r.json();
         if (d.ok) { this.resultado = d; document.title = 'e-Sisrec ' + (d.numero || n); }
-        else this.erro = d.erro || 'Falha na consulta ao e-Sisrec.';
+        else { this.erro = d.erro || 'Falha na consulta ao e-Sisrec.'; this.captcha = !!d.captcha; }
       } catch (e) {
         this.erro = 'Falha na consulta ao e-Sisrec: ' + e;
       } finally {
         this.carregando = false;
+      }
+    },
+
+    // Plano B do reCAPTCHA: o login é feito na janela visível (clique do
+    // Defensor em Entrar); a consulta seguinte usa a sessão dela.
+    async entrarPelaJanela() {
+      this.entrando = true;
+      try {
+        const d = await (await fetch('/api/esisrec/entrar', { method: 'POST' })).json();
+        if (d.ok) { this.entrando = false; await this.buscar(); return; }
+        this.erro = d.erro || 'O login na janela do e-Sisrec não foi concluído.';
+      } catch (e) {
+        this.erro = 'Falha ao abrir a janela do e-Sisrec: ' + e;
+      } finally {
+        this.entrando = false;
       }
     },
 

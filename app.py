@@ -373,6 +373,17 @@ async def _startup_rotinas_automaticas() -> None:
 
 
 @app.on_event("startup")
+async def _startup_esisrec_sessao() -> None:
+    """Mantém viva a sessão guardada do e-Sisrec (menos logins no GERID, cujo
+    reCAPTCHA recusa logins repetidos) — ver ingestao/esisrec_client.py."""
+    import asyncio
+
+    from ingestao import esisrec_client
+
+    asyncio.create_task(esisrec_client.laco_manter_sessao())
+
+
+@app.on_event("startup")
 async def _startup_lixeira_agendada() -> None:
     """PAJ arquivado → pasta para a Lixeira 2 dias depois (services/paj_lixeira_service):
     confere a agenda ao subir e a cada hora."""

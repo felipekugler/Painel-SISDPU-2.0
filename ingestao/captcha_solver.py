@@ -77,12 +77,29 @@ async def resolver_recaptcha_v2(website_url: str, website_key: str,
                                 timeout_s: float = _TIMEOUT_S) -> dict:
     """Pede ao CapSolver o token do reCAPTCHA v2. Retorna
     {ok: True, token, segundos} ou {ok: False, erro, segundos}."""
+    tarefa = {"type": "ReCaptchaV2TaskProxyLess", "websiteURL": website_url, "websiteKey": website_key}
+    return await _resolver(tarefa, api_key, timeout_s)
+
+
+async def resolver_recaptcha_v3_enterprise(website_url: str, website_key: str, page_action: str,
+                                           api_domain: str = "",
+                                           api_key: str | None = None,
+                                           timeout_s: float = _TIMEOUT_S) -> dict:
+    """Token do reCAPTCHA v3 ENTERPRISE (invisível, por nota) — login do GERID
+    (e-Sisrec), 09/12/2026. Mesmo retorno de `resolver_recaptcha_v2`."""
+    tarefa = {"type": "ReCaptchaV3EnterpriseTaskProxyLess", "websiteURL": website_url,
+              "websiteKey": website_key, "pageAction": page_action}
+    if api_domain:
+        tarefa["apiDomain"] = api_domain
+    return await _resolver(tarefa, api_key, timeout_s)
+
+
+async def _resolver(tarefa: dict, api_key: str | None, timeout_s: float) -> dict:
     t0 = time.monotonic()
     key = api_key or chave_api()
     if not key:
         return {"ok": False, "erro": "chave de API do CapSolver não disponível (cofre trancado ou sem cadastro)",
                 "segundos": 0}
-    tarefa = {"type": "ReCaptchaV2TaskProxyLess", "websiteURL": website_url, "websiteKey": website_key}
     try:
         async with httpx.AsyncClient(timeout=30) as cli:
             r = (await cli.post(f"{API}/createTask", json={"clientKey": key, "task": tarefa})).json()
