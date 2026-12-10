@@ -648,10 +648,18 @@ def _chamar(nome: str, args: Optional[dict], timeout: float, repetir: bool,
                 time.sleep(20 * (tentativa + 1))
                 continue
             raise Sisdpu2Erro(texto[:800] or f"{nome}: erro sem mensagem")
-        try:
-            valor = json.loads(texto)
-        except ValueError:
-            valor = texto
+        # O 1º bloco pode ser só um aviso e os dados virem no bloco seguinte —
+        # `assistido_ficha` passou a responder assim (aviso da foto + JSON em
+        # bloco à parte): lendo só o 1º, nenhum telefone/e-mail/endereço era
+        # gravado na sincronização (PAJs 2026/029-03921 e anterior, 10/12/2026).
+        # Vale o 1º bloco que for JSON; nenhum → o texto do 1º, como antes.
+        valor = texto
+        for bloco in blocos:
+            try:
+                valor = json.loads(bloco)
+                break
+            except ValueError:
+                continue
         _registrar_consumo(nome, _contar_registros(valor, nome))
         return valor
     raise Sisdpu2Erro(f"{nome}: teto de chamadas do servidor persistiu após novas tentativas.")

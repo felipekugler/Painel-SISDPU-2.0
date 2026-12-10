@@ -135,6 +135,10 @@ async def preparar(paj_norm: PajNorm, payload: dict = Body(...)):
         faltando.append("CPF do autor")
     if bi and not dados.get("especialidades"):
         faltando.append("especialidade da perícia")
+    if bi and len(re.sub(r"\D", "", (dados.get("autor") or {}).get("telefone") or "")) < 10:
+        # o e-proc exige "Telefone do autor" no formulário de BI — sem ele a
+        # preparação parava nas Partes, depois de enviar todos os documentos
+        faltando.append("telefone do autor")
     rep = dados.get("representante") or {}
     if not bi and rep.get("presente") and len(re.sub(r"\D", "", rep.get("documento") or "")) not in (11, 14):
         faltando.append("CPF/CNPJ do curador")

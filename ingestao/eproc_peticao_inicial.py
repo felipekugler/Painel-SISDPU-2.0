@@ -695,9 +695,47 @@ async def _etapa3_partes(page, d: dict, passos: list) -> str:
     }""")
     if not conf["jg"] or re.sub(r"\D", "", conf["nb"]) != d["nb"]:
         return "Conferência da página de Partes falhou (justiça gratuita/NB não ficaram como esperado)."
+    if len(re.sub(r"\D", "", conf["tel"] or "")) < 10:
+        return ("O e-proc exige o telefone do(a) autor(a) e ele está vazio — preencha o telefone no modal "
+                "e use \"Retomar de onde parou\" (os documentos já enviados ficam).")
     _log_passo(passos, f'Partes: CEP → {conf["loc"]} · tel {conf["tel"]} · NB {conf["nb"]} · {escolha} · '
                        f'{conf["pod"]} poder(es) da procuração · justiça gratuita Sim.')
 
+    await page.locator("button:visible", has_text="Próxima").last.click()
+    if not await _esperar_titulo(page, "Informações Adicionais"):
+        return f'Não avançou para "Informações Adicionais" (página atual: {await _titulo(page)}).'
+    return ""
+
+
+async def _completar_partes_bi(page, d: dict, passos: list) -> str:
+    """Retomada nas Partes do BI com o autor já reconhecido: confere CPF/NB/
+    justiça gratuita/especialidade já preenchidos, completa telefone/e-mail
+    que faltarem e avança — sem refazer o Consultar (que reseta a página)."""
+    a = d["autor"]
+    estado = await page.evaluate("""() => {
+        const g = id => document.getElementById(id);
+        const esp = g('selEspecialidade');
+        return {cpf: g('txtAutorCpf').value, nb: g('txtNumeroBeneficio').value, tel: g('txtAutorTelefone').value,
+                email: (g('txtAutorEmail') || {}).value || '', jg: g('rdoJusticaGratuitaSim').checked,
+                esp: esp && esp.value ? esp.options[esp.selectedIndex].text : ''};
+    }""")
+    if re.sub(r"\D", "", estado["cpf"]) != re.sub(r"\D", "", a.get("cpf") or ""):
+        return "A aba do e-proc é de outro autor (CPF diferente) — prepare de novo."
+    if re.sub(r"\D", "", estado["nb"]) != re.sub(r"\D", "", d.get("nb") or "") or not estado["jg"] or not estado["esp"]:
+        return "As Partes não estão completas (NB, justiça gratuita ou especialidade) — prepare de novo."
+    if len(re.sub(r"\D", "", estado["tel"])) < 10:
+        if len(re.sub(r"\D", "", a.get("telefone") or "")) < 10:
+            return "O e-proc exige o telefone do(a) autor(a) — preencha no modal e retome."
+        await _digitar(page, "#txtAutorTelefone", a["telefone"])
+    if not estado["email"] and a.get("email"):
+        await page.locator("#txtAutorEmail").fill(a["email"])
+    for cid in ("chkAutorTelefoneWhatsapp", "chkContatoAlternativo", "chkAdvogadoTelefoneWhatsapp"):
+        with contextlib.suppress(Exception):
+            await page.locator(f"#{cid}").set_checked(False)
+    tel = await page.locator("#txtAutorTelefone").input_value()
+    if len(re.sub(r"\D", "", tel)) < 10:
+        return "O telefone do(a) autor(a) não ficou preenchido no e-proc — confira na janela."
+    _log_passo(passos, f"Partes completadas: tel {tel} · NB {estado['nb']} · {estado['esp']}.")
     await page.locator("button:visible", has_text="Próxima").last.click()
     if not await _esperar_titulo(page, "Informações Adicionais"):
         return f'Não avançou para "Informações Adicionais" (página atual: {await _titulo(page)}).'
@@ -1174,7 +1212,12 @@ async def _etapa_retomavel(page) -> str:
         if acao == "pessoa_cadastrar" and origem == "processo_cadastrar_3_autor":
             return "cadastro_autor"
         if await page.locator("#txtNumeroBeneficio").count():
-            return ""  # fluxo de BI: a etapa de partes não é idempotente
+            # fluxo de BI: refazer a etapa inteira não é idempotente; mas, com o
+            # autor JÁ reconhecido (parou só por falta de telefone etc.), dá
+            # para completar os contatos e seguir (10/12/2026).
+            if (await page.locator("#txtAutorNome").input_value()).strip():
+                return "partes_bi"
+            return ""
         if acao == "processo_cadastrar_3_autor":
             return "autores"
         if "Réus" in (await _titulo(page)) or acao.startswith("processo_cadastrar_3_reu"):
@@ -1211,6 +1254,8 @@ async def retomar(plano: dict) -> dict:
                 seq.append(lambda: _etapa3_partes_conforme_fluxo(page, d, passos))
             elif etapa == "autores":
                 seq.append(lambda: _etapa3_partes_conforme_fluxo(page, d, passos))
+            elif etapa == "partes_bi":
+                seq.append(lambda: _completar_partes_bi(page, d, passos))
             elif etapa == "reus":
                 seq.append(lambda: _etapa4_reus_generico(page, d, passos))
             seq.append(lambda: _etapa4_informacoes(page, d, passos))

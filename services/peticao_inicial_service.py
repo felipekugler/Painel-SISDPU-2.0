@@ -700,6 +700,13 @@ def extrair_dados(paj_norm: str) -> dict:
         "fonte_partes": "petição inicial (leitura do PDF)",
     }
     _aplicar_qualificacao(paj_norm, dados)
+    if not dados["autor"].get("telefone"):
+        tel_doc, fonte_tel = _telefone_dos_documentos(paj_norm)
+        if tel_doc:
+            dados["autor"]["telefone"] = tel_doc
+            avisos.append(f"O PAJ não tem telefone cadastrado — usado o telefone encontrado em: {fonte_tel}; confira.")
+        else:
+            avisos.append("Telefone do autor não encontrado (PAJ e documentos) — o e-proc exige: preencha no modal.")
     dados["info_adicionais"] = _info_adicionais(paj_norm, dados, tn)
     dados["assunto_codigo"] = _codigo_do_assunto(assunto, dados["area"], classe)
     dados["assuntos_complementares"] = []
@@ -953,6 +960,44 @@ def _dados_cadastro(p: dict, end_padrao: dict) -> dict:
             "nacionalidade": _nacionalidade_eproc(p.get("nacionalidade") or ""),
             "telefone": re.sub(r"\D", "", (p.get("telefone") or "").split(",")[0]),
             "email": (p.get("email") or "").split(",")[0].strip()}
+
+
+_RE_TEL_ROTULO = re.compile(
+    r"(?:telefone|celular|whats\s*app|fone)[^\d(]{0,30}(\(?\s*\d{2}\s*\)?\s*9?\s?\d{4}\s*-?\s*\d{4})", re.I)
+# Telefones da própria DPU (cartório/gabinete) que aparecem nos formulários.
+_TEL_DPU = ("32349600", "33184317", "33180270")
+
+
+def _telefone_dos_documentos(paj_norm: str) -> tuple[str, str]:
+    """Telefone do assistido quando o cadastro do PAJ no SISDPU não tem
+    nenhum (o e-proc exige "Telefone do autor" no fluxo de BI — 10/12/2026,
+    PAJs 2026/029-03921 e o anterior pararam nas Partes por isso). Lê o
+    Formulário Socioeconômico e, na falta, a narrativa/termo de autorização;
+    prefere celular. Devolve (dígitos, rótulo da fonte) ou ("", "")."""
+    from services import qualificacao_service as qs
+    pasta = Path(config.PAJS_DIR) / paj_norm
+    fontes: list[tuple[str, str]] = []
+    with contextlib.suppress(Exception):
+        rotulo, texto, _ = qs._formulario_socioeconomico(pasta)
+        if texto:
+            fontes.append(("Formulário Socioeconômico", texto))
+    arquivos = pasta / "Arquivos"
+    if arquivos.is_dir():
+        for arq in sorted(arquivos.glob("*.txt")):
+            n = _norm(arq.stem)
+            if re.search(r"narrativa|socioecon|autorizac|reducao a termo|termo de atendimento", n):
+                with contextlib.suppress(Exception):
+                    fontes.append((arq.name, arq.read_text(encoding="utf-8", errors="replace")))
+    for rotulo, texto in fontes:
+        achados = []
+        for m in _RE_TEL_ROTULO.finditer(texto or ""):
+            d = re.sub(r"\D", "", m.group(1))
+            if len(d) in (10, 11) and not any(d.endswith(x) for x in _TEL_DPU):
+                achados.append(d)
+        if achados:
+            celular = next((d for d in achados if len(d) == 11 and d[2] == "9"), achados[0])
+            return celular, rotulo
+    return "", ""
 
 
 def _aplicar_qualificacao(paj_norm: str, dados: dict) -> None:
