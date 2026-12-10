@@ -4,6 +4,9 @@
    partials/peticao_inicial_modal.html com modo_pagina e
    partials/peticao_inicial_visor.html). #}
 {% set meta = dados.metadata %}
+{# Menu lateral começa FECHADO nesta página (tela inteira p/ a conferência —
+   Defensor, 09/12/2026); não altera a preferência salva das outras páginas. #}
+{% set sidebar_fechada = true %}
 {% block title %}Petição inicial — PAJ {{ meta.paj }}{% endblock %}
 
 {% block content_class %}p-4 lg:p-6 w-full{% endblock %}

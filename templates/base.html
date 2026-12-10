@@ -933,7 +933,7 @@
 
     <!-- Sidebar -->
     <aside class="sidebar bg-base-200 border-r border-base-300 flex flex-col fixed top-0 left-0 z-40"
-           x-data="{ sidebarOpen: localStorage.getItem('sidebarOpen') === 'true' }"
+           x-data="{ sidebarOpen: {% if sidebar_fechada | default(false) %}false{% else %}localStorage.getItem('sidebarOpen') === 'true'{% endif %} }"
            :class="{ 'hidden': !sidebarOpen }"
            @sidebar-toggle.window="sidebarOpen = !sidebarOpen; localStorage.setItem('sidebarOpen', sidebarOpen)">
         <!-- Header -->
@@ -1157,7 +1157,7 @@
 
     <!-- Main content -->
     <main class="main-content flex-1 min-h-screen flex flex-col"
-          x-data="{ sidebarOpen: localStorage.getItem('sidebarOpen') === 'true' }"
+          x-data="{ sidebarOpen: {% if sidebar_fechada | default(false) %}false{% else %}localStorage.getItem('sidebarOpen') === 'true'{% endif %} }"
           :class="{ 'expanded': !sidebarOpen }"
           @sidebar-toggle.window="sidebarOpen = !sidebarOpen">
 
