@@ -478,9 +478,22 @@
                                         </svg>
                                         <span class="font-semibold">Após o ajuizamento</span>
                                     </div>
-                                    <span class="text-xs text-base-content/60">movimentação "Petição inicial" no SISDPU · tramita para AJUIZADOS</span>
+                                    <span class="text-xs text-base-content/60">movimentação "Petição inicial" no SISDPU · tramita para <span class="font-semibold" x-text="tramitarPara || '(escolha abaixo)'"></span></span>
                                 </div>
                                 <div class="p-4 bg-base-100/70">
+                                    {# Caixa de destino da tramitação (11/12/2026) — antes fixa em AJUIZADOS;
+                                       a escolha fica salva para os próximos PAJs. #}
+                                    <label class="flex flex-col gap-0.5 mb-3 max-w-md">
+                                        <span class="text-[11px] text-base-content/60">Após registrar a movimentação, tramitar o PAJ para</span>
+                                        <select class="select select-bordered select-sm bg-base-100"
+                                                :value="tramitarPara" @change="escolherTramitacao($event.target.value)">
+                                            <option value="" disabled x-show="!tramitarPara">Escolha a caixa…</option>
+                                            <template x-for="c in caixasTramitacao" :key="c">
+                                                <option :value="c" x-text="c" :selected="c === tramitarPara"></option>
+                                            </template>
+                                        </select>
+                                    </label>
+                                    <span class="text-[11px] text-base-content/60">Descrição da movimentação</span>
                                     <textarea class="textarea textarea-bordered bg-base-100 text-sm w-full leading-relaxed" rows="4" x-model="dados.descricao_sisdpu"></textarea>
                                     <div class="text-[11px] text-base-content/50 mt-1">
                                         [PROCESSO] e [CHAVE] são preenchidos com os dados da distribuição. Anexo:

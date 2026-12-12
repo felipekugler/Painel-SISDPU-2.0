@@ -11,11 +11,16 @@
 //                "Prosseguir com ajuizamento";
 //   pos        → ajuizamento real (nº + chave) → gerenciamento do processo
 //                (procurador padrão) → movimentação "Petição inicial" no
-//                SISDPU (docx anexo, tramita p/ AJUIZADOS) pelo próprio console
+//                SISDPU (docx anexo, tramita p/ a caixa escolhida em "Após o ajuizamento") pelo próprio console
 //                "Ações no SISDPU" da página (executar(true) — recarrega a
 //                página ao final; o resumo volta pelo sessionStorage).
 const DESC_TRAM_COM_CHAVE = 'Processo ajuizado. Cadastrar chave. Comunicar assistido';
 const DESC_TRAM_SEM_CHAVE = 'Processo ajuizado. Comunicar assistido';
+// Caixa para onde o PAJ tramita depois da movimentação "Petição inicial" —
+// escolhida na seção "Após o ajuizamento" e lembrada entre PAJs (11/12/2026;
+// antes era fixa em AJUIZADOS). Sem escolha salva, o padrão é PREV_DIVCOM.
+const CHAVE_TRAMITAR_PARA = 'painel_peticao_inicial_tramitar_para';
+const TRAMITAR_PADRAO = /PREV_DIVCOM/i;
 
 function peticaoInicialApp(pajNorm, pajLabel, modoPagina = false) {
     const CHAVE_FIM = 'painel_peticao_inicial_fim_' + pajNorm;
@@ -34,7 +39,7 @@ function peticaoInicialApp(pajNorm, pajLabel, modoPagina = false) {
         arquivos: [], renomeados: [], dados: null, tiposTodos: [], estadosCivis: [], especialidadesConhecidas: [],
         representados: [], representantes: [], entidades: [], entidadesEm: '', infoAdicionaisOpcoes: [],
         assuntos: { principais: [], complementares: [], principais_em: '', complementares_em: '' }, buscaCompl: '',
-        localidades: [], jaAjuizada: null, novoAjuizamento: false, passos: [], etapaFinal: '', resultado: null, posLog: [], posErro: '',
+        localidades: [], caixasTramitacao: [], tramitarPara: '', jaAjuizada: null, novoAjuizamento: false, passos: [], etapaFinal: '', resultado: null, posLog: [], posErro: '',
         // Revisão UNIFICADA pós-ajuizamento (16/10/2026): todas as fichas do
         // SIS-DPU 2.0 num só modal, uma confirmação para tudo.
         revisao: { carregando: false, cadastro: [], jaVinculado: false, mov: [], erros: [] }, _decidir: null,
@@ -105,6 +110,7 @@ function peticaoInicialApp(pajNorm, pajLabel, modoPagina = false) {
                 this.representantes = j.representantes || [];
                 this.localidades = j.localidades || [];
                 this.jaAjuizada = j.ja_ajuizada || null;
+                this._carregarCaixasTramitacao();
                 // preparação interrompida numa etapa retomável? (05/12/2026)
                 fetch('/api/peticao-inicial/retomavel').then((r) => r.json()).then((x) => {
                     if (x && x.retomavel) { this.podeRetomar = true; this.retomavelTitulo = x.titulo || ''; }
@@ -114,6 +120,20 @@ function peticaoInicialApp(pajNorm, pajLabel, modoPagina = false) {
             } finally {
                 this.carregando = false;
             }
+        },
+        async _carregarCaixasTramitacao() {
+            try {
+                const p = await (await fetch('/api/acoes-sisdpu/preferencias')).json();
+                this.caixasTramitacao = p.caixas_todas || [];
+            } catch (e) {}
+            let salvo = '';
+            try { salvo = localStorage.getItem(CHAVE_TRAMITAR_PARA) || ''; } catch (e) {}
+            this.tramitarPara = this.caixasTramitacao.includes(salvo) ? salvo
+                : (this.caixasTramitacao.find((c) => TRAMITAR_PADRAO.test(c)) || salvo || '');
+        },
+        escolherTramitacao(caixa) {
+            this.tramitarPara = caixa;
+            try { localStorage.setItem(CHAVE_TRAMITAR_PARA, caixa); } catch (e) {}
         },
         fechar() {
             if (this.fase === 'preparando' || this.fase === 'conectando' || this.fase === 'pos' || this.fase === 'revisao') return;
@@ -597,7 +617,7 @@ function peticaoInicialApp(pajNorm, pajLabel, modoPagina = false) {
             }
             if (!confirm('Distribuir o processo agora no e-proc?\n\n"Finalizar" + "Confirmar ajuizamento" — irreversível.\n'
                 + 'Depois: gerenciamento do processo e, no SISDPU, UM resumo para conferir e confirmar de uma vez '
-                + 'o cadastro do processo, a movimentação "Petição inicial" e a tramitação para AJUIZADOS.')) return;
+                + 'o cadastro do processo, a movimentação "Petição inicial" e a tramitação para ' + (this.tramitarPara || 'a caixa escolhida') + '.')) return;
             this.fase = 'pos'; this.posLog = []; this.posErro = '';
             // 1) ajuizamento
             let r;
@@ -733,12 +753,19 @@ function peticaoInicialApp(pajNorm, pajLabel, modoPagina = false) {
             const texto = (d.descricao_sisdpu || '').replace('[PROCESSO]', r.numero).replace('[CHAVE]', r.chave);
             const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
             const html = texto.split('\n').map((l) => '<p>' + (l.trim() ? esc(l) : '<br>') + '</p>').join('');
-            let fase = 'Petição inicial', grupo = '01- PREV_AJUIZADOS';
+            let fase = 'Petição inicial', grupo = '';
             try {
                 const p = await (await fetch('/api/acoes-sisdpu/preferencias')).json();
                 fase = (p.fases_todas || []).find((f) => f.toLowerCase() === 'petição inicial') || fase;
-                grupo = (p.caixas_todas || []).find((c) => /AJUIZADOS/i.test(c)) || grupo;
+                const caixas = p.caixas_todas || [];
+                let escolhida = this.tramitarPara;
+                if (!escolhida) { try { escolhida = localStorage.getItem(CHAVE_TRAMITAR_PARA) || ''; } catch (e) {} }
+                grupo = caixas.includes(escolhida) ? escolhida : (caixas.find((c) => TRAMITAR_PADRAO.test(c)) || '');
             } catch (e) {}
+            if (!grupo) {
+                this.posLog.push({ ok: false, msg: 'Caixa de tramitação não definida — escolha em "Após o ajuizamento" e lance pelo "Ações no SISDPU".' });
+                return null;
+            }
             const anexos = d.docx_peticao ? [{
                 origem: 'paj', ref: d.docx_peticao, nome: d.docx_peticao.split('/').pop(), tamanho: 0, tipo: 'docx',
                 descricao: 'Petição inicial', tipoArquivo: 'Petições',
