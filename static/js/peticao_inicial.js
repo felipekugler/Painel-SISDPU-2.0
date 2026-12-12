@@ -264,11 +264,51 @@ function peticaoInicialApp(pajNorm, pajLabel, modoPagina = false) {
             this.ed = { tipo: 'paginas', modo: modo || 'dividir', nome: a.nome, tipoOrig: a.tipo || '', v: a.mtime || 0,
                         n: info.paginas, pref: pr.p, resto: pr.r, cortes: [], nomesPartes: {}, tiposPartes: {},
                         sel: [], novoNome: (pr.p ? pr.p + '.1 - ' : '') + pr.r + ' - extrato', novoTipo: '',
+                        // "Copiar páginas" (11/12/2026): documento novo, original intacto. Sem o
+                        // "VERIFICAR - " do original: a cópia nasce como anexo do ajuizamento.
+                        copiaNome: (pr.p ? pr.p + '.1 - ' : '') + pr.r.replace(/^VERIFICAR\s*-\s*/i, '') + ' - páginas',
+                        copiaTipo: a.tipo || '',
                         rot: {}, del: [], ampliada: null };
         },
         miniUrl(i, larg) {
             return '/api/peticao-inicial/pdf/' + encodeURIComponent(pajNorm) + '/miniatura?nome=' + encodeURIComponent(this.ed.nome)
                 + '&pagina=' + i + '&largura=' + (larg || 160) + '&v=' + this.ed.v;
+        },
+        // texto "p. 3, 5–7" das páginas marcadas (1-based, em ordem)
+        paginasMarcadasTxt() {
+            const l = [...this.ed.sel].sort((x, y) => x - y), out = [];
+            for (let k = 0; k < l.length; k++) {
+                let f = k;
+                while (f + 1 < l.length && l[f + 1] === l[f] + 1) f++;
+                out.push(f > k ? (l[k] + 1) + '–' + (l[f] + 1) : String(l[k] + 1));
+                k = f;
+            }
+            return out.join(', ');
+        },
+        // Página ampliada: 'altura' (inteira) | 'largura' | 'zoom' (ed.zoom = % da largura da janela)
+        estiloAmpliada() {
+            const e = this.ed, modo = e.zoomModo || 'altura';
+            let css = 'margin: auto; max-width: none; flex: none;';
+            if (modo === 'altura') css += ' height: 100%; width: auto;';
+            else if (modo === 'largura') css += ' width: 100%; height: auto;';
+            else css += ' width: ' + (e.zoom || 100) + '%; height: auto;';
+            if (e.modo === 'girar' && e.rot[e.ampliada]) css += ' transform: rotate(' + e.rot[e.ampliada] + 'deg);';
+            return css;
+        },
+        zoomRotulo() {
+            const m = this.ed.zoomModo || 'altura';
+            return m === 'altura' ? 'inteira' : m === 'largura' ? '100%' : (this.ed.zoom || 100) + '%';
+        },
+        zoomAmpliada(passo) {
+            const e = this.ed;
+            let atual = e.zoomModo === 'zoom' ? (e.zoom || 100) : 100;
+            if ((e.zoomModo || 'altura') === 'altura') {
+                // parte do tamanho que a página inteira ocupa, em % da largura da janela
+                const area = this.$refs.areaAmpliada, img = area && area.querySelector('img');
+                if (area && img && area.clientWidth) atual = Math.round(img.getBoundingClientRect().width / (area.clientWidth - 24) * 100);
+            }
+            e.zoom = Math.max(20, Math.min(400, Math.round((atual + passo) / 5) * 5));
+            e.zoomModo = 'zoom';
         },
         paginasLista() { return Array.from({ length: this.ed.n || 0 }, (_, i) => i); },
         toggleCorte(i) {
@@ -288,9 +328,23 @@ function peticaoInicialApp(pajNorm, pajLabel, modoPagina = false) {
             });
             return out;
         },
+        // Uma cor por parte no Dividir (selos e bordas) — 11/12/2026
+        corParte(n) {
+            const cores = [
+                { fundo: '#dbeafe', texto: '#1e3a8a', borda: '#3b82f6' },  // azul
+                { fundo: '#dcfce7', texto: '#14532d', borda: '#22c55e' },  // verde
+                { fundo: '#fef3c7', texto: '#78350f', borda: '#f59e0b' },  // âmbar
+                { fundo: '#fce7f3', texto: '#831843', borda: '#ec4899' },  // rosa
+                { fundo: '#ede9fe', texto: '#4c1d95', borda: '#8b5cf6' },  // roxo
+                { fundo: '#ccfbf1', texto: '#134e4a', borda: '#14b8a6' },  // verde-água
+                { fundo: '#ffedd5', texto: '#7c2d12', borda: '#f97316' },  // laranja
+                { fundo: '#fee2e2', texto: '#7f1d1d', borda: '#ef4444' },  // vermelho
+            ];
+            return cores[(Math.max(1, n) - 1) % cores.length];
+        },
         parteDaPagina(i) { return this.partesDividir().findIndex((p) => i >= p.ini && i <= p.fim) + 1; },
         toggleSel(i) {
-            const l = this.ed.modo === 'extrair' ? this.ed.sel : this.ed.del, k = l.indexOf(i);
+            const l = ['extrair', 'copiar'].includes(this.ed.modo) ? this.ed.sel : this.ed.del, k = l.indexOf(i);
             if (k >= 0) l.splice(k, 1); else l.push(i);
         },
         girar(i, g) { this.ed.rot[i] = (((this.ed.rot[i] || 0) + g) % 360 + 360) % 360; },
@@ -298,6 +352,7 @@ function peticaoInicialApp(pajNorm, pajLabel, modoPagina = false) {
             const e = this.ed;
             if (e.modo === 'dividir') return e.cortes.length > 0;
             if (e.modo === 'extrair') return e.sel.length > 0 && e.sel.length < e.n && !!(e.novoNome || '').trim();
+            if (e.modo === 'copiar') return e.sel.length > 0 && !!(e.copiaNome || '').trim();
             return e.del.length > 0 || Object.values(e.rot).some((g) => g % 360);
         },
         async confirmarPaginas() {
@@ -315,6 +370,11 @@ function peticaoInicialApp(pajNorm, pajLabel, modoPagina = false) {
                     { paginas: resto, nome: e.nome, tipo: e.tipoOrig },
                     { paginas: sel, nome: e.novoNome, tipo: e.novoTipo }] },
                     (r) => sel.length + ' página(s) extraída(s) para ' + r.criados[1] + '.');
+            } else if (e.modo === 'copiar') {
+                const sel = [...e.sel].sort((x, y) => x - y);
+                j = await this._op('copiar', { nome: e.nome, paginas: sel, novo_nome: e.copiaNome, tipo: e.copiaTipo },
+                    (r) => 'Documento novo ' + r.criados[0] + ' criado com ' + sel.length + ' página(s); ' + e.nome + ' não foi alterado.'
+                           + (r.acima_limite ? ' Passou de 9 MB: use Comprimir.' : ''));
             } else {
                 j = await this._op('paginas', { nome: e.nome, rotacoes: e.rot, excluir: e.del }, 'Páginas atualizadas.');
             }

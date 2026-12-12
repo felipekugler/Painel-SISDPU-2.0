@@ -129,6 +129,8 @@
                                                 title="Divide o arquivo marcado em partes, escolhendo onde cortar">Dividir</button>
                                         <button type="button" class="btn btn-xs" :disabled="marcadosLista().length !== 1 || opRodando" @click="abrirPaginas(marcadosLista()[0], 'extrair')"
                                                 title="Tira algumas páginas do arquivo marcado para um arquivo novo">Extrair páginas</button>
+                                        <button type="button" class="btn btn-xs" :disabled="marcadosLista().length !== 1 || opRodando" @click="abrirPaginas(marcadosLista()[0], 'copiar')"
+                                                title="Cria um documento novo com algumas páginas do arquivo marcado, sem alterá-lo">Copiar páginas</button>
                                         <button type="button" class="btn btn-xs" :disabled="marcadosLista().length !== 1 || opRodando" @click="abrirPaginas(marcadosLista()[0], 'girar')"
                                                 title="Gira ou exclui páginas do arquivo marcado">Girar/excluir páginas</button>
                                         <button type="button" class="btn btn-xs" :disabled="!marcadosLista().length || opRodando" @click="abrirComprimir()"

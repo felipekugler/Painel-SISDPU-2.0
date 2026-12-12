@@ -278,6 +278,31 @@ def repartir(paj_norm: str, nome: str, partes: list[dict], operacao: str = "divi
     return {"criados": nomes_finais}
 
 
+def copiar_paginas(paj_norm: str, nome: str, paginas: list[int], novo_nome: str, tipo: str) -> dict:
+    """Cria um documento NOVO com as `paginas` (0-based, na ordem dada) de
+    `nome`, sem alterar o original (ex.: 2 páginas do processo administrativo
+    para o ajuizamento — Defensor, 11/12/2026). Desfazer remove o novo."""
+    origem = _arq(paj_norm, nome)
+    try:
+        sel = list(dict.fromkeys(int(p) for p in paginas or []))
+    except (TypeError, ValueError):
+        raise ErroOperacao("Páginas inválidas.") from None
+    if not sel:
+        raise ErroOperacao("Marque ao menos uma página para o documento novo.")
+    destino_nome = _nome_valido(novo_nome or nome, _ocupados(paj_norm))
+    with fitz.open(str(origem)) as doc:
+        if any(not 0 <= p < doc.page_count for p in sel):
+            raise ErroOperacao("Página inexistente no documento de origem.")
+        with fitz.open() as novo:
+            for pg in sel:
+                novo.insert_pdf(doc, from_page=pg, to_page=pg)
+            tmp = _salvar_tmp(paj_norm, novo, destino_nome)
+    _trocar(paj_norm, "copiar", f"Copiou {len(sel)} página(s) de {nome} para {destino_nome}", [], [(tmp, destino_nome)])
+    _atualizar_conferencia(paj_norm, [], {destino_nome: tipo})
+    tam = (_pasta_aj(paj_norm) / destino_nome).stat().st_size
+    return {"criados": [destino_nome], "tamanho": tam, "acima_limite": tam > LIMITE_BYTES}
+
+
 def editar_paginas(paj_norm: str, nome: str, rotacoes: dict, excluir: list[int]) -> dict:
     """Gira (graus por página, múltiplos de 90) e/ou exclui páginas, no próprio
     arquivo (o original vai para o histórico)."""

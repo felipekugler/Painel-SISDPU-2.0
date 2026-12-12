@@ -47,7 +47,8 @@
 <!-- PÁGINAS: dividir / extrair / girar-excluir -->
 <div class="modal" :class="{'modal-open': ed.tipo === 'paginas'}">
     <template x-if="ed.tipo === 'paginas'">
-        <div class="modal-box w-11/12 max-w-7xl p-0 flex flex-col" style="max-height: 92vh">
+        {# 80% da tela disponível (Defensor, 11/12/2026) #}
+        <div class="modal-box p-0 flex flex-col" style="width: 80vw; max-width: 80vw; height: 80vh; max-height: 80vh">
             <div class="px-5 py-3 border-b border-base-300 bg-base-200 flex items-center gap-3 flex-wrap">
                 <div class="min-w-0 flex-1">
                     <h3 class="font-bold">Páginas do documento</h3>
@@ -56,6 +57,8 @@
                 <div class="join">
                     <button type="button" class="btn btn-sm join-item" :class="ed.modo === 'dividir' ? 'btn-primary' : ''" @click="ed.modo = 'dividir'">Dividir</button>
                     <button type="button" class="btn btn-sm join-item" :class="ed.modo === 'extrair' ? 'btn-primary' : ''" @click="ed.modo = 'extrair'">Extrair páginas</button>
+                    <button type="button" class="btn btn-sm join-item" :class="ed.modo === 'copiar' ? 'btn-primary' : ''" @click="ed.modo = 'copiar'"
+                            title="Cria um documento novo com as páginas marcadas, sem alterar este">Copiar páginas</button>
                     <button type="button" class="btn btn-sm join-item" :class="ed.modo === 'girar' ? 'btn-primary' : ''" @click="ed.modo = 'girar'">Girar/excluir páginas</button>
                 </div>
                 <button type="button" class="btn btn-sm btn-circle btn-ghost" @click="fecharEd()" :disabled="opRodando">✕</button>
@@ -64,7 +67,8 @@
             <div class="px-5 py-2 text-xs text-base-content/70 border-b border-base-300">
                 <span x-show="ed.modo === 'dividir'">Clique em <b>✂ cortar aqui</b> abaixo da página que encerra cada parte. Depois dê nome e tipo a cada parte.</span>
                 <span x-show="ed.modo === 'extrair'">Clique nas páginas que vão para um <b>arquivo novo</b>. As demais continuam no arquivo atual, com o mesmo nome e tipo.</span>
-                <span x-show="ed.modo === 'girar'">Use ⟲ ⟳ para girar e clique na página (ou em 🗑) para marcá-la para exclusão.</span>
+                <span x-show="ed.modo === 'copiar'">Clique nas páginas que vão para um <b>documento novo</b>. Este documento <b>não é alterado</b>.</span>
+                <span x-show="ed.modo === 'girar'">Use ⟲ ⟳ para girar e clique na página (ou na lixeira) para marcá-la para exclusão.</span>
                 · 🔍 amplia a página.
             </div>
 
@@ -75,19 +79,26 @@
                             <div class="relative rounded-md border-2 bg-white overflow-hidden flex items-center justify-center cursor-pointer"
                                  style="width: 150px; height: 200px"
                                  :class="{
-                                    'border-primary ring-2 ring-primary': ed.modo === 'extrair' && ed.sel.includes(i),
+                                    'border-primary ring-2 ring-primary': ['extrair', 'copiar'].includes(ed.modo) && ed.sel.includes(i),
                                     'border-error opacity-40': ed.modo === 'girar' && ed.del.includes(i),
-                                    'border-base-300': !((ed.modo === 'extrair' && ed.sel.includes(i)) || (ed.modo === 'girar' && ed.del.includes(i)))
+                                    'border-base-300': !((['extrair', 'copiar'].includes(ed.modo) && ed.sel.includes(i)) || (ed.modo === 'girar' && ed.del.includes(i)))
                                  }"
+                                 :style="ed.modo === 'dividir' && ed.cortes.length ? 'border-color: ' + corParte(parteDaPagina(i)).borda : ''"
                                  @click="ed.modo === 'dividir' ? (ed.ampliada = i) : toggleSel(i)">
                                 <img :src="miniUrl(i)" loading="lazy" class="max-w-full max-h-full transition-transform"
                                      :style="ed.modo === 'girar' && ed.rot[i] ? 'transform: rotate(' + ed.rot[i] + 'deg)' : ''">
                                 <span class="absolute top-1 left-1 badge badge-xs badge-neutral tabular-nums" x-text="i + 1"></span>
-                                <span x-show="ed.modo === 'dividir'" class="absolute top-1 right-1 badge badge-xs badge-primary" x-text="'parte ' + parteDaPagina(i)"></span>
-                                <span x-show="ed.modo === 'extrair' && ed.sel.includes(i)" class="absolute top-1 right-1 badge badge-xs badge-primary">novo</span>
+                                <span x-show="['extrair', 'copiar'].includes(ed.modo) && ed.sel.includes(i)" class="absolute top-1 right-1 badge badge-xs badge-primary">novo</span>
                                 <span x-show="ed.modo === 'girar' && ed.del.includes(i)" class="absolute inset-0 flex items-center justify-center text-error text-5xl font-bold">✕</span>
                                 <button type="button" class="absolute bottom-1 right-1 btn btn-xs btn-circle" @click.stop="ed.ampliada = i" title="Ampliar">🔍</button>
                             </div>
+                            {# Selo da parte ABAIXO da página; com corte, uma cor por parte (11/12/2026) #}
+                            <template x-if="ed.modo === 'dividir'">
+                                <span class="badge badge-sm font-semibold border"
+                                      :class="ed.cortes.length ? '' : 'badge-ghost'"
+                                      :style="ed.cortes.length ? 'background: ' + corParte(parteDaPagina(i)).fundo + '; color: ' + corParte(parteDaPagina(i)).texto + '; border-color: ' + corParte(parteDaPagina(i)).borda : ''"
+                                      x-text="'parte ' + parteDaPagina(i)"></span>
+                            </template>
                             <template x-if="ed.modo === 'dividir' && i < ed.n - 1">
                                 <button type="button" class="btn btn-xs w-full" :class="ed.cortes.includes(i) ? 'btn-error' : 'btn-ghost border-dashed border-base-300'"
                                         @click="toggleCorte(i)" x-text="ed.cortes.includes(i) ? '✂ corte aqui (desfazer)' : '✂ cortar aqui'"></button>
@@ -96,7 +107,7 @@
                                 <div class="flex gap-1">
                                     <button type="button" class="btn btn-xs" @click="girar(i, -90)" title="Girar à esquerda">⟲</button>
                                     <button type="button" class="btn btn-xs" @click="girar(i, 90)" title="Girar à direita">⟳</button>
-                                    <button type="button" class="btn btn-xs" :class="ed.del.includes(i) ? 'btn-error' : ''" @click="toggleSel(i)" title="Excluir esta página">🗑</button>
+                                    <button type="button" class="btn btn-xs" :class="ed.del.includes(i) ? 'btn-error' : ''" @click="toggleSel(i)" title="Excluir esta página"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0"/></svg></button>
                                 </div>
                             </template>
                         </div>
@@ -110,8 +121,10 @@
                     <div class="flex flex-col gap-1.5">
                         <div class="text-xs text-base-content/60" x-show="!ed.cortes.length">Nenhum corte marcado ainda.</div>
                         <template x-for="p in (ed.cortes.length ? partesDividir() : [])" :key="p.i">
-                            <div class="grid grid-cols-[5.5rem_1fr_16rem] items-center gap-2">
-                                <span class="text-xs whitespace-nowrap" x-text="'Parte ' + p.i + ': p. ' + (p.ini + 1) + (p.fim > p.ini ? '–' + (p.fim + 1) : '')"></span>
+                            <div class="grid grid-cols-[7rem_1fr_16rem] items-center gap-2">
+                                <span class="badge badge-sm font-semibold border whitespace-nowrap justify-self-start"
+                                      :style="'background: ' + corParte(p.i).fundo + '; color: ' + corParte(p.i).texto + '; border-color: ' + corParte(p.i).borda"
+                                      x-text="'Parte ' + p.i + ': p. ' + (p.ini + 1) + (p.fim > p.ini ? '–' + (p.fim + 1) : '')"></span>
                                 <input type="text" class="input input-bordered input-xs font-mono" :value="p.nome" @input="ed.nomesPartes[p.i] = $event.target.value">
                                 <select class="select select-bordered select-xs" @change="ed.tiposPartes[p.i] = $event.target.value">
                                     <option value="">— tipo no eproc —</option>
@@ -135,6 +148,19 @@
                         <div class="text-xs text-error" x-show="ed.sel.length && ed.sel.length >= ed.n">Não dá para extrair todas as páginas — deixe ao menos uma no arquivo atual.</div>
                     </div>
                 </template>
+                <template x-if="ed.modo === 'copiar'">
+                    <div class="flex flex-col gap-1.5">
+                        <div class="text-xs" x-text="ed.sel.length ? ed.sel.length + ' página(s) (p. ' + paginasMarcadasTxt() + ') vão para o documento novo; ' + ed.nome + ' fica como está.' : 'Nenhuma página marcada.'"></div>
+                        <div class="grid grid-cols-[auto_1fr_16rem] items-center gap-2">
+                            <span class="text-xs">Documento novo</span>
+                            <input type="text" class="input input-bordered input-xs font-mono" x-model="ed.copiaNome">
+                            <select class="select select-bordered select-xs" x-model="ed.copiaTipo">
+                                <option value="">— tipo no eproc —</option>
+                                <template x-for="t in tiposTodos" :key="t"><option :value="t" x-text="t" :selected="t === ed.copiaTipo"></option></template>
+                            </select>
+                        </div>
+                    </div>
+                </template>
                 <template x-if="ed.modo === 'girar'">
                     <div class="text-xs" x-text="(Object.values(ed.rot).filter((g) => g % 360).length) + ' página(s) girada(s) · ' + ed.del.length + ' página(s) a excluir'"></div>
                 </template>
@@ -142,30 +168,51 @@
                     <button type="button" class="btn btn-sm btn-ghost" @click="fecharEd()" :disabled="opRodando">Cancelar</button>
                     <button type="button" class="btn btn-sm btn-primary" @click="confirmarPaginas()" :disabled="opRodando || !podeConfirmarPaginas()">
                         <span :class="opRodando ? '' : 'hidden'" class="loading loading-spinner loading-xs"></span>
-                        <span x-text="ed.modo === 'dividir' ? 'Dividir em ' + (ed.cortes.length + 1) + ' partes' : ed.modo === 'extrair' ? 'Extrair páginas' : 'Aplicar'"></span>
+                        <span x-text="ed.modo === 'dividir' ? 'Dividir em ' + (ed.cortes.length + 1) + ' partes' : ed.modo === 'extrair' ? 'Extrair páginas' : ed.modo === 'copiar' ? 'Criar documento novo' : 'Aplicar'"></span>
                     </button>
                 </div>
             </div>
 
-            <!-- página ampliada -->
-            <div x-show="ed.ampliada !== null" class="fixed inset-0 z-[60] bg-black/70 flex items-center justify-center p-6" @click="ed.ampliada = null">
-                <template x-if="ed.ampliada !== null">
-                    <div class="relative max-h-full" @click.stop>
-                        <img :src="miniUrl(ed.ampliada, 900)"
-                             class="bg-white rounded shadow-xl" style="max-height: 85vh; max-width: 90vw; width: auto"
-                             :style="ed.modo === 'girar' && ed.rot[ed.ampliada] ? 'transform: rotate(' + ed.rot[ed.ampliada] + 'deg)' : ''">
-                        <div class="absolute -top-9 left-0 right-0 flex justify-between items-center text-white text-sm">
-                            <button type="button" class="btn btn-xs" :disabled="ed.ampliada <= 0" @click="ed.ampliada--">◀ Anterior</button>
-                            <span x-text="'Página ' + (ed.ampliada + 1) + ' de ' + ed.n"></span>
-                            <button type="button" class="btn btn-xs" :disabled="ed.ampliada >= ed.n - 1" @click="ed.ampliada++">Próxima ▶</button>
-                            <button type="button" class="btn btn-xs btn-circle" @click="ed.ampliada = null">✕</button>
-                        </div>
-                    </div>
-                </template>
-            </div>
         </div>
     </template>
     <div class="modal-backdrop" @click="fecharEd()"></div>
+    {# Página ampliada — FORA da modal-box (o transform dela prendia o "fixed"
+       à caixa e cortava a página). Janela de 80% da tela; a página cabe
+       inteira (11/12/2026). #}
+    <template x-if="ed.tipo === 'paginas' && ed.ampliada !== null">
+        <div class="fixed inset-0 z-[60] bg-black/70 flex items-center justify-center" @click="ed.ampliada = null">
+            <div class="flex flex-col bg-base-200 rounded-xl shadow-2xl overflow-hidden" style="width: 80vw; height: 80vh" @click.stop>
+                <div class="flex justify-between items-center gap-2 px-3 py-2 border-b border-base-300 text-sm flex-wrap">
+                    <div class="flex items-center gap-2">
+                        <button type="button" class="btn btn-xs" :disabled="ed.ampliada <= 0" @click="ed.ampliada--">◀ Anterior</button>
+                        <span x-text="'Página ' + (ed.ampliada + 1) + ' de ' + ed.n"></span>
+                        <button type="button" class="btn btn-xs" :disabled="ed.ampliada >= ed.n - 1" @click="ed.ampliada++">Próxima ▶</button>
+                    </div>
+                    {# Zoom e ajuste (11/12/2026): página inteira (altura), largura, ou zoom livre
+                       em % da largura da janela; Ctrl + roda do mouse também dá zoom. #}
+                    <div class="flex items-center gap-1">
+                        <span class="text-xs font-semibold mr-1">Zoom:</span>
+                        <div class="join">
+                            <button type="button" class="btn btn-xs join-item" :class="(ed.zoomModo || 'altura') === 'altura' ? 'btn-primary' : ''"
+                                    @click="ed.zoomModo = 'altura'" title="Mostra a página inteira (ajusta à altura)">Página inteira</button>
+                            <button type="button" class="btn btn-xs join-item" :class="ed.zoomModo === 'largura' ? 'btn-primary' : ''"
+                                    @click="ed.zoomModo = 'largura'" title="Ajusta a página à largura da janela">Ajustar à largura</button>
+                        </div>
+                        <button type="button" class="btn btn-xs btn-square" @click="zoomAmpliada(-25)" title="Diminuir zoom">−</button>
+                        <span class="text-xs tabular-nums w-11 text-center" x-text="zoomRotulo()"></span>
+                        <button type="button" class="btn btn-xs btn-square" @click="zoomAmpliada(25)" title="Aumentar zoom">+</button>
+                        <button type="button" class="btn btn-xs btn-circle ml-2" @click="ed.ampliada = null" title="Fechar">✕</button>
+                    </div>
+                </div>
+                <div class="flex-1 min-h-0 overflow-auto flex p-3" x-ref="areaAmpliada"
+                     @wheel="if ($event.ctrlKey) { $event.preventDefault(); zoomAmpliada($event.deltaY < 0 ? 10 : -10); }">
+                    <img :src="miniUrl(ed.ampliada, (ed.zoomModo === 'zoom' && ed.zoom > 120) ? 1600 : 1400)" class="bg-white rounded shadow"
+                         style="margin: auto; max-width: none; flex: none"
+                         :style="estiloAmpliada()">
+                </div>
+            </div>
+        </div>
+    </template>
 </div>
 
 <!-- COMPRIMIR -->

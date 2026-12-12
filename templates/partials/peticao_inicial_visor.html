@@ -48,7 +48,7 @@
                         </template>
                     </select>
                     <button type="button" class="btn btn-xs shrink-0" @click="abrirPaginas(arqVisor(), 'dividir')" :disabled="opRodando"
-                            title="Dividir, extrair, girar ou excluir páginas deste documento">Páginas…</button>
+                            title="Dividir, extrair, copiar para documento novo, girar ou excluir páginas deste documento">Páginas…</button>
                     <div class="ml-auto shrink-0">
                         <button type="button" class="btn btn-xs btn-outline btn-error" x-show="arqVisor().incluir && !arqVisor().peticao_inicial" @click="excluirArq(arqVisor())" :disabled="opRodando"
                                 title="Tira dos anexos: o arquivo vai para Documentos a verificar (não é enviado ao e-proc); dá para incluir de novo">✕ Mover para Verificar</button>

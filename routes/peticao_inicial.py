@@ -69,7 +69,7 @@ async def pdf_info(paj_norm: PajNorm, nome: str):
 async def pdf_miniatura(paj_norm: PajNorm, nome: str, pagina: int, largura: int = 160):
     from services import ajuizamento_pdf_service as pdfs
     try:
-        png = await asyncio.to_thread(pdfs.miniatura, paj_norm, nome, pagina, max(60, min(largura, 1000)))
+        png = await asyncio.to_thread(pdfs.miniatura, paj_norm, nome, pagina, max(60, min(largura, 1600)))
     except pdfs.ErroOperacao as e:
         return JSONResponse({"ok": False, "erro": str(e)}, status_code=404)
     return Response(png, media_type="image/png", headers={"Cache-Control": "private, max-age=3600"})
@@ -89,6 +89,9 @@ async def pdf_operacao(paj_norm: PajNorm, operacao: str, payload: dict = Body(de
         if operacao == "repartir":
             return pdfs.repartir(paj_norm, p.get("nome") or "", p.get("partes") or [],
                                  "extrair" if p.get("operacao") == "extrair" else "dividir")
+        if operacao == "copiar":  # documento novo com páginas de outro; original intacto
+            return pdfs.copiar_paginas(paj_norm, p.get("nome") or "", p.get("paginas") or [],
+                                       p.get("novo_nome") or "", p.get("tipo") or "")
         if operacao == "paginas":
             return pdfs.editar_paginas(paj_norm, p.get("nome") or "", p.get("rotacoes") or {}, p.get("excluir") or [])
         if operacao == "comprimir":
