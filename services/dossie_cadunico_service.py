@@ -49,13 +49,13 @@ SUBPASTA = "CadÚnico"
 # Família" salvam o PDF OFICIAL CRU, do jeito que o CadÚnico emite — é esse
 # arquivo que vai para a pasta e para a juntada (pedido do usuário, 06/11/2026).
 TIPOS = {
-    "completo": {"rotulo": "Dossiê CadÚnico Completo", "arquivo": "Dossiê CadÚnico",
+    "completo": {"rotulo": "Dossiê CadÚnico V7 Completo", "arquivo": "Dossiê CadÚnico",
                  "titulo": "Dossiê do Cadastro Único (CadÚnico)",
                  "mov": "Dossiê do CadÚnico"},
-    "folha": {"rotulo": "Folha Resumo do CadÚnico", "arquivo": "CadÚnico Folha Resumo",
+    "folha": {"rotulo": "Folha Resumo do CadÚnico V7", "arquivo": "CadÚnico Folha Resumo",
               "titulo": "Cadastro Único (CadÚnico) — Folha Resumo",
               "mov": "Folha Resumo do CadÚnico"},
-    "historico": {"rotulo": "Histórico da Família do CadÚnico",
+    "historico": {"rotulo": "Histórico da Família do CadÚnico V7",
                   "arquivo": "CadÚnico Histórico da Família",
                   "titulo": "Cadastro Único (CadÚnico) — Histórico da Família",
                   "mov": "Histórico da Família do CadÚnico"},

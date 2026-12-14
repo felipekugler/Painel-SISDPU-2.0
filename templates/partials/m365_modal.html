@@ -1,0 +1,37 @@
+{# Aviso do conector Microsoft 365 sem autorização (14/12/2026) — aberto por
+   garantirM365() (static/js/m365_check.js) antes do Dossiê CadÚnico V7 e do
+   Dossiê SIBEC. Só aviso e passo a passo: a autorização é feita pelo Defensor. #}
+<dialog class="modal" :open="$store.m365.aberto" @close="$store.m365.responder(false)" x-data>
+    <div class="modal-box max-w-lg">
+        <h3 class="font-bold text-lg mb-1">Microsoft 365 sem autorização</h3>
+        <p class="text-sm mb-3">
+            O Login CAIXA envia um código de validação para o seu e-mail, e o painel lê esse código pelo conector
+            <b>claude.ai Microsoft 365</b>. A autorização desse conector venceu para o Claude Code, então o código
+            não será lido sozinho.
+        </p>
+        <div class="rounded-lg border border-base-300 bg-base-200/60 p-3 text-sm">
+            <div class="font-semibold mb-1">Para reautenticar</div>
+            <ol class="list-decimal ml-5 flex flex-col gap-1">
+                <li>Abra um terminal (PowerShell) e digite <code class="font-mono">claude</code>.</li>
+                <li>Digite <code class="font-mono">/mcp</code> e escolha <b>claude.ai Microsoft 365</b>.</li>
+                <li>Escolha autenticar e entre com a sua conta da DPU na página da Microsoft que abrir.</li>
+            </ol>
+            <div class="text-xs text-base-content/70 mt-2">
+                Se a opção de autenticar não aparecer, desconecte e conecte de novo o <b>Microsoft 365</b> em
+                <a class="link" href="https://claude.ai/settings/connectors" target="_blank" rel="noopener">claude.ai › Configurações › Conectores</a>.
+            </div>
+        </div>
+        <p class="text-xs text-base-content/60 mt-3">
+            Sem reautenticar, o dossiê funciona do mesmo jeito, mas você digita o código do e-mail na janela do Login CAIXA.
+        </p>
+        <div class="modal-action flex-wrap">
+            <button type="button" class="btn btn-sm btn-ghost" @click="$store.m365.responder(false)">Cancelar</button>
+            <button type="button" class="btn btn-sm" @click="$store.m365.responder(true)">Continuar digitando o código</button>
+            <button type="button" class="btn btn-sm btn-primary" @click="$store.m365.verificarDeNovo()" :disabled="$store.m365.verificando">
+                <span class="loading loading-spinner loading-xs" x-show="$store.m365.verificando"></span>
+                Já reautentiquei — verificar
+            </button>
+        </div>
+    </div>
+    <form method="dialog" class="modal-backdrop"><button type="button" @click="$store.m365.responder(false)">fechar</button></form>
+</dialog>

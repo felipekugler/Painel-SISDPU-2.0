@@ -7,7 +7,7 @@
 // PDF(s) ao SISDPU (modal em paj_detail.html).
 function dossieCadunicoApp(pajNorm) {
     return {
-        ...juntadaDossie('/api/dossie-cadunico', 'Dossiê CadÚnico'),  // juntada ao SISDPU — dossie_juntada.js
+        ...juntadaDossie('/api/dossie-cadunico', 'Dossiê CadÚnico V7'),  // juntada ao SISDPU — dossie_juntada.js
         pajNorm: pajNorm,
         status: 'idle',
         rotulo: '',
@@ -52,6 +52,7 @@ function dossieCadunicoApp(pajNorm) {
 
         async iniciar(tipo) {
             if (this.status === 'running' || this.juntada === 'running') return;
+            if (!(await garantirM365())) return;  // conector do código do Login CAIXA (14/12/2026)
             let data;
             try {
                 const resp = await fetch('/api/dossie-cadunico/iniciar/' + this.pajNorm + '/' + tipo

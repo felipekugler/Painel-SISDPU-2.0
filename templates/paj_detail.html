@@ -578,6 +578,7 @@
 </div>
 
 {% include "partials/limpeza_modal.html" %}
+{% include "partials/m365_modal.html" %}
 
 <!-- Caixas onde o PAJ está aberto (idêntico ao módulo da Retornos — .ret-caixas
      em base.html) + badge de "últimas tramitações" no canto direito da mesma
@@ -2714,8 +2715,8 @@ document.addEventListener('alpine:init', () => {
             <div class="w-full" x-show="$store.acoesIaMenu.aberto === 'consultas' && status !== 'running' && juntada !== 'running'">
                 <button type="button" class="btn btn-ghost btn-sm justify-between w-full normal-case font-normal whitespace-nowrap text-left"
                         @click="mostrarSubmenu = !mostrarSubmenu"
-                        title="Gera documentos do Cadastro Único (um PDF por família do CPF do assistido) e salva na pasta CadÚnico do PAJ — login automático pelo cofre">
-                    <span>Dossiê CadÚnico</span>
+                        title="CadÚnico V7 (Consulta CadÚnico da CAIXA). Gera documentos do Cadastro Único (um PDF por família do CPF do assistido) e salva na pasta CadÚnico do PAJ — login automático pelo cofre">
+                    <span>Dossiê CadÚnico V7</span>
                     <span class="text-[10px] opacity-60" x-text="mostrarSubmenu ? '▲' : '▼'"></span>
                 </button>
                 <div class="pl-3 flex flex-col" x-show="mostrarSubmenu" x-cloak>
@@ -2745,7 +2746,7 @@ document.addEventListener('alpine:init', () => {
                     :class="aguardandoLogin ? 'btn-warning' : 'btn-outline'"
                     :title="ultimaMensagem()">
                 <span class="loading loading-spinner loading-xs"></span>
-                <span x-show="!aguardandoLogin">Gerando <span x-text="rotulo || 'Dossiê CadÚnico'"></span>…</span>
+                <span x-show="!aguardandoLogin">Gerando <span x-text="rotulo || 'Dossiê CadÚnico V7'"></span>…</span>
                 <span x-show="aguardandoLogin">CadÚnico: faça o login na janela do CadÚnico</span>
             </button>
             <button type="button" class="btn btn-sm btn-outline gap-1.5" x-show="juntada === 'running'" disabled>
@@ -2755,7 +2756,7 @@ document.addEventListener('alpine:init', () => {
 
             <dialog class="modal" :open="perguntaJuntada" @close="perguntaJuntada = false">
                 <div class="modal-box max-w-lg">
-                    <h3 class="font-bold text-lg mb-2"><span x-text="rotulo || 'Dossiê CadÚnico'"></span> gerado com sucesso</h3>
+                    <h3 class="font-bold text-lg mb-2"><span x-text="rotulo || 'Dossiê CadÚnico V7'"></span> gerado com sucesso</h3>
                     <p class="text-xs text-base-content/60 mb-2">Um arquivo por família encontrada.</p>
                     <ul class="text-xs mb-3 flex flex-col gap-1" x-show="log.some(l => l.level === 'aviso' && !/login/i.test(l.msg))">
                         <template x-for="(l, i) in log.filter(l => l.level === 'aviso' && !/login/i.test(l.msg))" :key="i">
@@ -2763,6 +2764,87 @@ document.addEventListener('alpine:init', () => {
                         </template>
                     </ul>
                     {{ bloco_juntada('CadÚnico', "movDescricao || 'Dossiê do CadÚnico'") }}
+                    <div class="modal-action">
+                        <button type="button" class="btn btn-sm" @click="perguntaJuntada = false">Fechar</button>
+                    </div>
+                </div>
+                <form method="dialog" class="modal-backdrop"><button type="button" @click="perguntaJuntada = false">fechar</button></form>
+            </dialog>
+        </div>
+
+        <!-- Dossiê SIBEC (14/12/2026): segundo sistema de consulta do CadÚnico
+             (Sistema de Benefícios ao Cidadão, CAIXA). Escolha de pessoa igual à
+             do Dossiê Seguro-Desemprego; PDF com o histórico cadastral primeiro.
+             Ver services/dossie_sibec_service.py, ingestao/sibec_client.py e
+             static/js/dossie_sibec.js. -->
+        <div class="contents" x-data="dossieSibecApp('{{ paj_norm }}')" x-init="init()">
+            <div class="w-full" x-show="$store.acoesIaMenu.aberto === 'consultas' && status !== 'running' && juntada !== 'running'">
+                <button type="button" class="btn btn-ghost btn-sm justify-start w-full normal-case font-normal whitespace-nowrap text-left"
+                        @click="$store.acoesIaMenu.aberto = null; abrirEscolha()"
+                        title="SIBEC (Sistema de Benefícios ao Cidadão, CAIXA): histórico cadastral, informações da família, pessoas, programas sociais, parcelas e extrato da folha — salvo na pasta SIBEC do PAJ">
+                    Dossiê SIBEC
+                </button>
+            </div>
+            <button type="button" class="btn btn-sm gap-1.5" x-show="status === 'running'" disabled
+                    :class="aguardandoLogin ? 'btn-warning' : 'btn-outline'"
+                    :title="ultimaMensagem()">
+                <span class="loading loading-spinner loading-xs"></span>
+                <span x-show="!aguardandoLogin">Gerando Dossiê SIBEC<span x-show="nomeConsultado" x-text="' de ' + nomeConsultado"></span>…</span>
+                <span x-show="aguardandoLogin">SIBEC: entrando (Login CAIXA)…</span>
+            </button>
+            <button type="button" class="btn btn-sm btn-outline gap-1.5" x-show="juntada === 'running'" disabled>
+                <span class="loading loading-spinner loading-xs"></span>
+                <span>Juntando Dossiê SIBEC ao SISDPU…</span>
+            </button>
+
+            <dialog class="modal" :open="escolha.aberta" @close="escolha.aberta = false">
+                <div class="modal-box max-w-lg">
+                    <h3 class="font-bold text-lg mb-1">Dossiê SIBEC</h3>
+                    <p class="text-sm text-base-content/70 mb-3">Consultar o SIBEC de qual pessoa?</p>
+                    <div x-show="escolha.carregando" class="text-sm"><span class="loading loading-spinner loading-xs"></span> Lendo as pessoas do PAJ…</div>
+                    <div class="flex flex-col gap-1.5" x-show="!escolha.carregando">
+                        <template x-for="(p, i) in escolha.pessoas" :key="p.cpf">
+                            <label class="flex items-start gap-2 rounded-lg border px-3 py-2 cursor-pointer"
+                                   :class="escolha.sel === i ? 'border-primary bg-primary/5' : 'border-base-300'">
+                                <input type="radio" class="radio radio-sm radio-primary mt-0.5" name="dossie-sibec-pessoa"
+                                       :checked="escolha.sel === i" @change="escolha.sel = i">
+                                <span class="flex flex-col">
+                                    <span class="text-sm font-medium" x-text="p.nome || '(sem nome)'"></span>
+                                    <span class="text-xs text-base-content/60" x-text="p.papel + ' · CPF ' + p.cpf"></span>
+                                </span>
+                            </label>
+                        </template>
+                        <label class="flex items-start gap-2 rounded-lg border px-3 py-2 cursor-pointer"
+                               :class="escolha.sel === 'outro' ? 'border-primary bg-primary/5' : 'border-base-300'">
+                            <input type="radio" class="radio radio-sm radio-primary mt-0.5" name="dossie-sibec-pessoa"
+                                   :checked="escolha.sel === 'outro'" @change="escolha.sel = 'outro'">
+                            <span class="flex flex-col gap-1.5 flex-1">
+                                <span class="text-sm font-medium">Outra pessoa (familiar ou terceiro do grupo familiar)</span>
+                                <template x-if="escolha.sel === 'outro'">
+                                    <div class="grid grid-cols-[9.5rem_1fr] gap-2">
+                                        <input type="text" class="input input-bordered input-sm font-mono" placeholder="CPF"
+                                               :class="escolha.cpf.replace(/\D/g, '').length === 11 && !cpfTerceiroOk() ? 'input-error' : ''"
+                                               :value="escolha.cpf" @input="escolha.cpf = mascaraCpf($event.target.value); $event.target.value = escolha.cpf">
+                                        <input type="text" class="input input-bordered input-sm" placeholder="Nome (opcional)" x-model="escolha.nome">
+                                    </div>
+                                </template>
+                            </span>
+                        </label>
+                    </div>
+                    <p class="text-xs text-base-content/60 mt-3">O PDF é salvo em "SIBEC" com o histórico cadastral primeiro, depois informações da família, pessoas, programas sociais, parcelas e extrato da folha.</p>
+                    <div class="modal-action">
+                        <button type="button" class="btn btn-sm btn-ghost" @click="escolha.aberta = false">Cancelar</button>
+                        <button type="button" class="btn btn-sm btn-primary" @click="confirmarEscolha()"
+                                :disabled="escolha.carregando || (escolha.sel === 'outro' && !cpfTerceiroOk())">Gerar dossiê</button>
+                    </div>
+                </div>
+                <form method="dialog" class="modal-backdrop"><button type="button" @click="escolha.aberta = false">fechar</button></form>
+            </dialog>
+
+            <dialog class="modal" :open="perguntaJuntada" @close="perguntaJuntada = false">
+                <div class="modal-box max-w-lg">
+                    <h3 class="font-bold text-lg mb-2">Dossiê SIBEC gerado com sucesso</h3>
+                    {{ bloco_juntada('SIBEC', "'Dossiê do SIBEC'") }}
                     <div class="modal-action">
                         <button type="button" class="btn btn-sm" @click="perguntaJuntada = false">Fechar</button>
                     </div>

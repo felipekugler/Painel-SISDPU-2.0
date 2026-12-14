@@ -33,6 +33,8 @@ from routes.calcular_valor_causa import router as calcular_valor_causa_router
 from routes.consulta_rpv import router as consulta_rpv_router
 from routes.dossie_sd import router as dossie_sd_router
 from routes.dossie_cadunico import router as dossie_cadunico_router
+from routes.dossie_sibec import router as dossie_sibec_router
+from routes.m365 import router as m365_router
 from routes.dashboard import router as dashboard_router
 from routes.docgen import router as docgen_router
 from routes.files import router as files_router
@@ -298,6 +300,8 @@ app.include_router(calcular_valor_causa_router)
 app.include_router(consulta_rpv_router)
 app.include_router(dossie_sd_router)
 app.include_router(dossie_cadunico_router)
+app.include_router(dossie_sibec_router)
+app.include_router(m365_router)
 app.include_router(dashboard_router)
 app.include_router(paj_router)
 app.include_router(files_router)
