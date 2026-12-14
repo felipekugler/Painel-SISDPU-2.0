@@ -88,6 +88,57 @@ def _dados_assistido(paj_norm: str) -> tuple[str, str, str]:
     return cpf, nome, (meta.get("paj") or "").strip()
 
 
+def _cpf_valido(cpf: str) -> bool:
+    d = re.sub(r"\D", "", cpf or "")
+    if len(d) != 11 or d == d[0] * 11:
+        return False
+    for n in (9, 10):
+        soma = sum(int(d[i]) * (n + 1 - i) for i in range(n))
+        if (soma * 10 % 11) % 10 != int(d[n]):
+            return False
+    return True
+
+
+def pessoas(paj_norm: str) -> list[dict]:
+    """Pessoas do PAJ com CPF, para escolher de quem é o dossiê (14/12/2026 —
+    nem sempre é o assistido: membro da família, representante legal…).
+    Assistidos (principal primeiro), representantes legais e as pessoas da
+    qualificação conferida; sem CPF repetido."""
+    p = PAJS_DIR / paj_norm / "metadata.json"
+    try:
+        meta = json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        meta = {}
+    raw = meta.get("sisdpu_raw") or {}
+    out: list[dict] = []
+    vistos: set[str] = set()
+
+    def add(cpf: str, nome: str, papel: str) -> None:
+        d = re.sub(r"\D", "", cpf or "")
+        if len(d) != 11 or d in vistos:
+            return
+        vistos.add(d)
+        out.append({"cpf": f"{d[:3]}.{d[3:6]}.{d[6:9]}-{d[9:]}", "nome": (nome or "").strip(), "papel": papel})
+
+    pf = sorted(raw.get("assistidos_pf") or [], key=lambda a: not a.get("principal"))
+    for a in pf:
+        add(a.get("cpf"), a.get("nome"), "Assistido" + (" (principal)" if a.get("principal") else ""))
+    if not pf:
+        add(raw.get("cpf_assistido"), meta.get("assistido_caixa") or raw.get("assistido"), "Assistido (principal)")
+    for r in raw.get("representantes_legais") or []:
+        rotulo = "Representante legal" + (f" de {r['representado'].strip()}" if (r.get("representado") or "").strip() else "")
+        add(r.get("cpf"), r.get("nome"), rotulo)
+    with contextlib.suppress(Exception):
+        from services import qualificacao_service
+
+        q = qualificacao_service.obter(paj_norm) or {}
+        papeis = {"autor": "Autor (qualificação)", "representante": "Representante (qualificação)"}
+        for pq in q.get("pessoas") or []:
+            add(pq.get("cpf"), pq.get("nome"),
+                papeis.get(pq.get("papel"), (pq.get("vinculo") or pq.get("papel") or "Pessoa").capitalize() + " (qualificação)"))
+    return out
+
+
 def _credenciais_sat() -> tuple[str, str]:
     with contextlib.suppress(Exception):
         from services import cofre_service
@@ -131,9 +182,14 @@ async def _executar(paj_norm: str, sess: dict) -> None:
                             "ts": datetime.now().isoformat(timespec="seconds")})
 
     cpf, nome, paj_label = _dados_assistido(paj_norm)
+    if sess.get("cpf"):  # pessoa escolhida (familiar, representante, terceiro)
+        d = re.sub(r"\D", "", sess["cpf"])
+        cpf = sess["cpf"]
+        nome = sess.get("nome_consultado") or f"CPF {d[:3]}.{d[3:6]}.{d[6:9]}-{d[9:]}"
     cpf_fmt = sd_client.formatar_cpf(cpf)
     if not cpf_fmt:
         raise RuntimeError("CPF do assistido não encontrado no PAJ.")
+    log("info", f"Consultando {nome} (CPF {cpf_fmt}).")
     destino = PAJS_DIR / paj_norm / SUBPASTA_SD
     usuario, senha = _credenciais_sat()
     etapas = TIPOS[sess["tipo"]]["etapas"]
@@ -178,18 +234,24 @@ async def _executar(paj_norm: str, sess: dict) -> None:
     log("ok", f"{sess['rotulo']} salvo em {SUBPASTA_SD}/{arq}")
 
 
-def iniciar(paj_norm: str, tipo: str) -> dict:
+def iniciar(paj_norm: str, tipo: str, cpf: str = "", nome: str = "") -> dict:
+    """`cpf`/`nome` (opcionais): de quem é o dossiê — vazio = assistido
+    principal, como antes. Terceiro sem nome usa "CPF 000.000.000-00"."""
     if tipo not in TIPOS:
         return {"ok": False, "erro": "Tipo de dossiê inválido."}
     if not (PAJS_DIR / paj_norm).exists():
         return {"ok": False, "erro": "Pasta do PAJ não encontrada."}
+    cpf = (cpf or "").strip()
+    if cpf and not _cpf_valido(cpf):
+        return {"ok": False, "erro": "CPF inválido — confira os dígitos."}
     with _lock:
         if any(s.get("status") == "running" for s in _execucoes.values()):
             return {"ok": False, "erro": "Já há um Dossiê do Seguro-Desemprego Web sendo gerado "
                                          "(o site só permite uma coleta por vez)."}
         # juntada: None = ainda não perguntado | "dispensada" | "running" | "ok" | "erro"
         sess = {"status": "running", "tipo": tipo, "rotulo": TIPOS[tipo]["rotulo"],
-                "log": [], "arquivos": [], "juntada": None}
+                "log": [], "arquivos": [], "juntada": None,
+                "cpf": cpf, "nome_consultado": (nome or "").strip()}
         _execucoes[paj_norm] = sess
         _ultimos.pop(paj_norm, None)
 

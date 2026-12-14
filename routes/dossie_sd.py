@@ -4,7 +4,7 @@ One-click: o único parâmetro é o tipo (completo | vinculos | requerimentos)."
 
 from pathlib import Path
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Body
 from fastapi.responses import FileResponse, JSONResponse
 
 from config import PAJS_DIR
@@ -14,9 +14,17 @@ from services.paj_service import PajNorm
 router = APIRouter()
 
 
+@router.get("/api/dossie-sd/pessoas/{paj_norm}")
+async def dossie_sd_pessoas(paj_norm: PajNorm):
+    """Pessoas do PAJ com CPF (assistidos, representantes, qualificação)."""
+    return {"pessoas": dossie_sd_service.pessoas(paj_norm)}
+
+
 @router.post("/api/dossie-sd/iniciar/{paj_norm}/{tipo}")
-async def dossie_sd_iniciar(paj_norm: PajNorm, tipo: str):
-    result = dossie_sd_service.iniciar(paj_norm, tipo)
+async def dossie_sd_iniciar(paj_norm: PajNorm, tipo: str, payload: dict = Body(default={})):
+    """Body opcional {cpf, nome}: de quem é o dossiê (vazio = assistido principal)."""
+    p = payload or {}
+    result = dossie_sd_service.iniciar(paj_norm, tipo, p.get("cpf") or "", p.get("nome") or "")
     return JSONResponse(result, status_code=200 if result.get("ok") else 400)
 
 

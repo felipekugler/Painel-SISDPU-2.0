@@ -2613,17 +2613,17 @@ document.addEventListener('alpine:init', () => {
                 </button>
                 <div class="pl-3 flex flex-col" x-show="mostrarSubmenu" x-cloak>
                     <button type="button" class="btn btn-ghost btn-xs justify-start w-full normal-case font-normal whitespace-nowrap text-left"
-                            @click="mostrarSubmenu = false; $store.acoesIaMenu.aberto = null; iniciar('completo')"
+                            @click="mostrarSubmenu = false; $store.acoesIaMenu.aberto = null; abrirEscolha('completo', 'Dossiê Completo')"
                             title="Dossiê de Vínculos + Dossiê de Requerimentos de Seguro-Desemprego, com um único login (skill /SD-Dossies)">
                         Dossiê Completo
                     </button>
                     <button type="button" class="btn btn-ghost btn-xs justify-start w-full normal-case font-normal whitespace-nowrap text-left"
-                            @click="mostrarSubmenu = false; $store.acoesIaMenu.aberto = null; iniciar('vinculos')"
+                            @click="mostrarSubmenu = false; $store.acoesIaMenu.aberto = null; abrirEscolha('vinculos', 'Só Dossiê de Vínculos')"
                             title="Extrato CNIS, CBO, causa da rescisão, remunerações e benefícios (skill /SD-DossieVinculos)">
                         Só Dossiê de Vínculos
                     </button>
                     <button type="button" class="btn btn-ghost btn-xs justify-start w-full normal-case font-normal whitespace-nowrap text-left"
-                            @click="mostrarSubmenu = false; $store.acoesIaMenu.aberto = null; iniciar('requerimentos')"
+                            @click="mostrarSubmenu = false; $store.acoesIaMenu.aberto = null; abrirEscolha('requerimentos', 'Só Dossiê de Seguro Desemprego')"
                             title="Requerimentos de seguro-desemprego nas 4 modalidades, com o PDF oficial &quot;Imprimir Situação&quot; (skill /SD-DossieRequerimentos)">
                         Só Dossiê de Seguro Desemprego
                     </button>
@@ -2632,12 +2632,58 @@ document.addEventListener('alpine:init', () => {
             <button type="button" class="btn btn-sm btn-outline gap-1.5" x-show="status === 'running'" disabled
                     :title="ultimaMensagem()">
                 <span class="loading loading-spinner loading-xs"></span>
-                <span>Gerando <span x-text="rotulo || 'dossiê'"></span>…</span>
+                <span>Gerando <span x-text="rotulo || 'dossiê'"></span><span x-show="nomeConsultado" x-text="' de ' + nomeConsultado"></span>…</span>
             </button>
             <button type="button" class="btn btn-sm btn-outline gap-1.5" x-show="juntada === 'running'" disabled>
                 <span class="loading loading-spinner loading-xs"></span>
                 <span>Juntando dossiê ao SISDPU…</span>
             </button>
+
+            <!-- De quem é o dossiê (14/12/2026): nem sempre é o assistido — pode ser
+                 membro da família, representante legal ou terceiro do grupo familiar. -->
+            <dialog class="modal" :open="escolha.aberta" @close="escolha.aberta = false">
+                <div class="modal-box max-w-lg">
+                    <h3 class="font-bold text-lg mb-1" x-text="escolha.rotulo"></h3>
+                    <p class="text-sm text-base-content/70 mb-3">Consultar o Seguro-Desemprego Web de qual pessoa?</p>
+                    <div x-show="escolha.carregando" class="text-sm"><span class="loading loading-spinner loading-xs"></span> Lendo as pessoas do PAJ…</div>
+                    <div class="flex flex-col gap-1.5" x-show="!escolha.carregando">
+                        <template x-for="(p, i) in escolha.pessoas" :key="p.cpf">
+                            <label class="flex items-start gap-2 rounded-lg border px-3 py-2 cursor-pointer"
+                                   :class="escolha.sel === i ? 'border-primary bg-primary/5' : 'border-base-300'">
+                                <input type="radio" class="radio radio-sm radio-primary mt-0.5" name="dossie-sd-pessoa"
+                                       :checked="escolha.sel === i" @change="escolha.sel = i">
+                                <span class="flex flex-col">
+                                    <span class="text-sm font-medium" x-text="p.nome || '(sem nome)'"></span>
+                                    <span class="text-xs text-base-content/60" x-text="p.papel + ' · CPF ' + p.cpf"></span>
+                                </span>
+                            </label>
+                        </template>
+                        <label class="flex items-start gap-2 rounded-lg border px-3 py-2 cursor-pointer"
+                               :class="escolha.sel === 'outro' ? 'border-primary bg-primary/5' : 'border-base-300'">
+                            <input type="radio" class="radio radio-sm radio-primary mt-0.5" name="dossie-sd-pessoa"
+                                   :checked="escolha.sel === 'outro'" @change="escolha.sel = 'outro'">
+                            <span class="flex flex-col gap-1.5 flex-1">
+                                <span class="text-sm font-medium">Outra pessoa (familiar ou terceiro do grupo familiar)</span>
+                                <template x-if="escolha.sel === 'outro'">
+                                    <div class="grid grid-cols-[9.5rem_1fr] gap-2">
+                                        <input type="text" class="input input-bordered input-sm font-mono" placeholder="CPF"
+                                               :class="escolha.cpf.replace(/\D/g, '').length === 11 && !cpfTerceiroOk() ? 'input-error' : ''"
+                                               :value="escolha.cpf" @input="escolha.cpf = mascaraCpf($event.target.value); $event.target.value = escolha.cpf">
+                                        <input type="text" class="input input-bordered input-sm" placeholder="Nome (opcional)" x-model="escolha.nome">
+                                    </div>
+                                </template>
+                            </span>
+                        </label>
+                    </div>
+                    <p class="text-xs text-base-content/60 mt-3">O PDF é salvo em "Seguro Desemprego Web" com o nome da pessoa consultada.</p>
+                    <div class="modal-action">
+                        <button type="button" class="btn btn-sm btn-ghost" @click="escolha.aberta = false">Cancelar</button>
+                        <button type="button" class="btn btn-sm btn-primary" @click="confirmarEscolha()"
+                                :disabled="escolha.carregando || (escolha.sel === 'outro' && !cpfTerceiroOk())">Gerar dossiê</button>
+                    </div>
+                </div>
+                <form method="dialog" class="modal-backdrop"><button type="button" @click="escolha.aberta = false">fechar</button></form>
+            </dialog>
 
             <!-- Pergunta pós-sucesso: juntar o(s) PDF(s) ao SISDPU (mesma
                  movimentação da juntada do SAT Central, descrição "Dossiê do
