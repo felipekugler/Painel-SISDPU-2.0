@@ -785,7 +785,7 @@ function peticaoInicialApp(pajNorm, pajLabel, modoPagina = false) {
 
         async _cadastrarProcessoJudicial(r) {
             this.posLog.push({ ok: null, msg: 'Cadastrando o processo ' + r.numero + ' no PAJ e sincronizando com o tribunal (SIS-DPU 2.0)… '
-                                               + 'O SIS 2 aceita 1 gravação a cada 6 s — pode levar até 1 min.' });
+                                               + 'O SIS 2 aceita 1 gravação a cada 6 s (e, se oscilar, repito após 5 s e 15 s) — pode levar até 1 min.' });
             let c;
             try {
                 c = await (await fetch('/api/sisdpu2/processo-judicial/cadastrar', {
@@ -794,10 +794,14 @@ function peticaoInicialApp(pajNorm, pajLabel, modoPagina = false) {
                 })).json();
             } catch (e) { c = { ok: false, detalhe: 'Erro de rede: ' + e }; }
             this.posLog.pop();
-            this.posLog.push({ ok: !!c.ok,
-                msg: c.ok ? 'Processo judicial ' + (c.cadastrado ? 'cadastrado e ' : '') + 'sincronizado no PAJ'
-                            + (c.juizo ? ' — ' + c.juizo : '') + '. ' + (c.detalhe || '')
-                          : 'Processo judicial no PAJ: ' + (c.detalhe || 'falhou') + ' — dá para cadastrar pela tela do SISDPU.' });
+            // Sincronização que falhou (mesmo após as novas tentativas) não
+            // impede a chave (15/12/2026): aparece como aviso próprio.
+            const semSync = c.ok && c.sincronizado === false;
+            this.posLog.push({ ok: c.ok && !semSync,
+                msg: !c.ok ? 'Processo judicial no PAJ: ' + (c.detalhe || 'falhou') + ' — dá para cadastrar pela tela do SISDPU.'
+                     : semSync ? 'Processo judicial ' + (c.cadastrado ? 'cadastrado' : 'já vinculado') + ' no PAJ, mas NÃO sincronizado. ' + (c.detalhe || '')
+                     : 'Processo judicial ' + (c.cadastrado ? 'cadastrado e ' : '') + 'sincronizado no PAJ'
+                       + (c.juizo ? ' — ' + c.juizo : '') + '. ' + (c.detalhe || '') });
             // Chave de consulta no campo próprio do PAJ (20/10/2026). A tramitação
             // já aprovada na revisão não muda (o texto tem de ser idêntico ao
             // conferido): sem a chave gravada, o aviso diz para cadastrá-la.

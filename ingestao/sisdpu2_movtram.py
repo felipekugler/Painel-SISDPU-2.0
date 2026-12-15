@@ -22,6 +22,7 @@ import asyncio
 import base64
 import contextvars
 import html
+import logging
 import re
 import time
 import unicodedata
@@ -39,6 +40,92 @@ _PEDACO_BYTES = 288 * 1024
 # Dry-run com coleta: o resumo da movimentação conjunta roda a ação inteira
 # sem gravar e recolhe aqui as fichas, para mostrá-las ANTES do e-proc.
 COLETA_FICHAS: contextvars.ContextVar[Optional[list]] = contextvars.ContextVar("coleta_fichas", default=None)
+
+_log = logging.getLogger(__name__)
+
+# ── Novas tentativas (pedido do Defensor, 15/12/2026) ────────────────────────
+# Oscilações momentâneas do SIS 2 não podem derrubar uma gravação: cada etapa
+# que grava tem até 3 tentativas — a 2ª 5 s depois da falha, a 3ª 15 s depois.
+# Não repete o que é recusa DEFINITIVA (regra do servidor, dado inválido, login,
+# teto diário): repetir daria o mesmo erro. Antes de repetir uma gravação que
+# não é idempotente (movimentação, tramitação, cadastro do vínculo), confere no
+# SIS 2 se a tentativa anterior não chegou a gravar (`ja_feito`) — nunca duplica.
+ESPERAS_TENTATIVAS = (5, 15)
+_RE_ERRO_DEFINITIVO = re.compile(
+    r"OPERACAO_SEM_PORTAO|passa pelo port[aã]o|token desconhecid|esquema|schema|"
+    r"n[aã]o [eé] ferramenta|suspens|login expirado|conecte de novo|"
+    r"inv[aá]lid|obrigat[oó]ri|n[aã]o encontrad|sem permiss|n[aã]o autorizad|vedad|"
+    r"n[aã]o confirmad", re.I)
+
+
+class RecusaDefinitiva(RuntimeError):
+    """Recusa do SIS 2 que não adianta repetir (ex.: o preparo sem token)."""
+
+
+def _erro_definitivo(e: BaseException) -> bool:
+    if isinstance(e, (sis2.Sisdpu2LoginNecessario, sis2.Sisdpu2TetoDiario, RecusaDefinitiva)):
+        return True
+    return bool(_RE_ERRO_DEFINITIVO.search(str(e)))
+
+
+def _resumo_erro(e: BaseException) -> str:
+    return f"{type(e).__name__}: {e}"[:160]
+
+
+async def _com_tentativas(rotulo: str, passo: Callable, notas: list[str],
+                          ja_feito: Optional[Callable] = None):
+    """Roda `passo()` (corrotina) até 1 + len(ESPERAS_TENTATIVAS) vezes. Antes de
+    cada nova tentativa espera e, se houver `ja_feito()`, confere no SIS 2 se a
+    anterior gravou mesmo assim (resposta que se perdeu): devolvendo algo
+    diferente de None, isso vale como o resultado e nada é repetido. A última
+    falha (ou uma definitiva) sobe como exceção. `notas` recebe o relato das
+    tentativas, para o log do modal."""
+    erro: Optional[BaseException] = None
+    for n, espera in enumerate((0, *ESPERAS_TENTATIVAS), start=1):
+        if espera:
+            notas.append(f"{rotulo}: falhou ({_resumo_erro(erro)}) — {n}ª tentativa em {espera} s.")
+            _log.warning("%s: tentativa %d falhou (%s); nova em %ss", rotulo, n - 1, erro, espera)
+            await asyncio.sleep(espera)
+            if ja_feito is not None:
+                try:
+                    feito = await ja_feito()
+                except Exception:  # noqa: BLE001 — sem conferir, tenta de novo normalmente
+                    feito = None
+                if feito is not None:
+                    notas.append(f"{rotulo}: conferido no SIS-DPU 2.0 — a tentativa anterior gravou; não repeti.")
+                    return feito
+        try:
+            r = await passo()
+            if n > 1:
+                notas.append(f"{rotulo}: gravado na {n}ª tentativa.")
+            return r
+        except Exception as e:  # noqa: BLE001
+            erro = e
+            if _erro_definitivo(e) or n > len(ESPERAS_TENTATIVAS):
+                if n > 1:
+                    notas.append(f"{rotulo}: falhou também na {n}ª tentativa — desisti.")
+                raise
+
+
+def _com_notas(detalhe: str, notas: list[str]) -> str:
+    return detalhe + (" · Tentativas: " + " ".join(notas) if notas else "")
+
+
+def _token(ficha_txt: str) -> Optional[str]:
+    m = re.search(r"Token de confirma\w*:\s*([0-9a-f]+)", ficha_txt, re.I)
+    return m.group(1) if m else None
+
+
+async def _preparar(ferramenta: str, args: dict, recusa: str) -> tuple[str, str]:
+    """PREPARA e devolve (ficha, token). Sem token = recusa do servidor
+    (definitiva: é a regra de negócio dele, não oscilação)."""
+    ficha = await asyncio.to_thread(sis2.chamar_escrita, ferramenta, args)
+    ficha_txt = ficha if isinstance(ficha, str) else str(ficha)
+    token = _token(ficha_txt)
+    if not token:
+        raise RecusaDefinitiva(f"{recusa}: {aprov.ficha_para_exibir(ficha_txt)[:600]}")
+    return ficha_txt, token
+
 
 _catalogos: dict[tuple, tuple[float, object]] = {}  # (ferramenta, idProcesso) -> (quando, resposta)
 _CATALOGO_VALIDADE_SEG = 4 * 3600
@@ -180,14 +267,13 @@ async def _gravar_chave(vinc: dict, chave: str) -> dict:
         return {"chave_gravada": False,
                 "chave_detalhe": f"O campo da chave já tem outro conteúdo ({atual[:60]}) — não sobrescrevi; confira."}
     args = {"idVinculo": int(vinc["id"]), "chave": chave}
-    ficha = await asyncio.to_thread(sis2.chamar_escrita, "processo_judicial_observacao_preparar", args)
-    ficha_txt = ficha if isinstance(ficha, str) else str(ficha)
-    token = re.search(r"Token de confirma\w*:\s*([0-9a-f]+)", ficha_txt, re.I)
-    if not token:
-        return {"chave_gravada": False,
-                "chave_detalhe": f"O SIS-DPU 2.0 recusou a chave: {aprov.ficha_para_exibir(ficha_txt)[:300]}"}
+    try:
+        _ficha, token = await _preparar("processo_judicial_observacao_preparar", args,
+                                        "O SIS-DPU 2.0 recusou a chave")
+    except RecusaDefinitiva as e:
+        return {"chave_gravada": False, "chave_detalhe": str(e)[:400]}
     await asyncio.to_thread(sis2.chamar_escrita, "processo_judicial_observacao_confirmar",
-                            {**args, "token": token.group(1), "confirmacao": aprov.RESPOSTA_CLIQUE})
+                            {**args, "token": token, "confirmacao": aprov.RESPOSTA_CLIQUE})
     return {"chave_gravada": True, "chave_detalhe": f"Chave de consulta {chave} gravada no PAJ."}
 
 
@@ -203,6 +289,7 @@ async def cadastrar_processo_judicial(paj_num: str, numero: str, instancia: int 
     digitos = re.sub(r"\D", "", numero or "")
     if len(digitos) != 20:
         return {**base, "ok": False, "detalhe": f"Número de processo inválido: {numero!r}"}
+    notas: list[str] = []
     try:
         idp = await _id_processo({"numero": paj_num})
 
@@ -213,54 +300,81 @@ async def cadastrar_processo_judicial(paj_num: str, numero: str, instancia: int 
         vinc = await _vinculo()
         if not vinc:
             args = {"idProcesso": idp, "numero": numero, "instancia": int(instancia)}
-            ficha = await asyncio.to_thread(sis2.chamar_escrita, "processo_judicial_cadastrar_preparar", args)
-            ficha_txt = ficha if isinstance(ficha, str) else str(ficha)
-            token = re.search(r"Token de confirma\w*:\s*([0-9a-f]+)", ficha_txt, re.I)
-            if not token:
-                return {**base, "ok": False,
-                        "detalhe": f"O SIS-DPU 2.0 recusou o cadastro: {aprov.ficha_para_exibir(ficha_txt)[:600]}"}
+            try:
+                ficha_txt, token = await _com_tentativas(
+                    "Preparo do cadastro", lambda: _preparar("processo_judicial_cadastrar_preparar", args,
+                                                             "O SIS-DPU 2.0 recusou o cadastro"), notas)
+            except RecusaDefinitiva as e:
+                return {**base, "ok": False, "detalhe": str(e)}
             resposta = await _aprovar("processo_judicial", paj_num, ficha_txt, {})
             if COLETA_FICHAS.get() is not None:  # resumo (dry-run): só a ficha do cadastro
                 return {**base, "ok": True, "status": "dry_run", "detalhe": "Ficha do cadastro preparada (nada gravado)."}
             if not resposta:
                 return {**base, "ok": False, "detalhe": "Cadastro do processo judicial NÃO confirmado pelo Defensor."}
-            await asyncio.to_thread(sis2.chamar_escrita, "processo_judicial_cadastrar_confirmar",
-                                    {**args, "token": token.group(1), "confirmacao": resposta})
+            tokens = [token]
+
+            async def _cadastrar():
+                # 1ª vez com o token da ficha aprovada; nas seguintes, ficha nova
+                # (mesmos dados — a aprovação do Defensor continua valendo).
+                tk = tokens.pop() if tokens else (await _preparar(
+                    "processo_judicial_cadastrar_preparar", args, "O SIS-DPU 2.0 recusou o cadastro"))[1]
+                await asyncio.to_thread(sis2.chamar_escrita, "processo_judicial_cadastrar_confirmar",
+                                        {**args, "token": tk, "confirmacao": resposta})
+                return True
+
+            await _com_tentativas("Cadastro do processo no PAJ", _cadastrar, notas, ja_feito=_vinculo)
             base["cadastrado"] = True
             vinc = await _vinculo()
             if not vinc:
-                return {**base, "ok": False, "detalhe": "Cadastro confirmado, mas o vínculo não apareceu no PAJ — confira."}
+                return {**base, "ok": False,
+                        "detalhe": _com_notas("Cadastro confirmado, mas o vínculo não apareceu no PAJ — confira.", notas)}
 
         if COLETA_FICHAS.get() is not None:  # resumo (dry-run): já vinculado, nada a mostrar
             return {**base, "ok": True, "status": "dry_run", "ja_vinculado": True,
                     "detalhe": "Processo já vinculado ao PAJ — só será sincronizado."}
-        ficha = await asyncio.to_thread(sis2.chamar_escrita, "processo_judicial_sincronizar_preparar",
-                                        {"idVinculo": int(vinc["id"])})
-        ficha_txt = ficha if isinstance(ficha, str) else str(ficha)
-        token = re.search(r"Token de confirma\w*:\s*([0-9a-f]+)", ficha_txt, re.I)
-        if not token:
-            return {**base, "ok": False,
-                    "detalhe": f"O SIS-DPU 2.0 recusou a sincronização: {aprov.ficha_para_exibir(ficha_txt)[:600]}"}
+
         # Sincronização = mera atualização dos dados do processo vindos do
         # tribunal: autorizada SEMPRE, sem modal — a confirmação do cadastro
-        # vale para ela (decisão do Defensor, 16/10/2026).
-        resposta = aprov.RESPOSTA_CLIQUE
-        r = await asyncio.to_thread(sis2.chamar_escrita, "processo_judicial_sincronizar_confirmar",
-                                    {"idVinculo": int(vinc["id"]), "token": token.group(1), "confirmacao": resposta})
-        vinc = await _vinculo() or vinc
+        # vale para ela (decisão do Defensor, 16/10/2026). É idempotente:
+        # repetir não duplica nada. Falhando, NÃO impede a chave (15/12/2026).
+        async def _sincronizar():
+            _f, tk = await _preparar("processo_judicial_sincronizar_preparar", {"idVinculo": int(vinc["id"])},
+                                     "O SIS-DPU 2.0 recusou a sincronização")
+            return await asyncio.to_thread(sis2.chamar_escrita, "processo_judicial_sincronizar_confirmar",
+                                           {"idVinculo": int(vinc["id"]), "token": tk,
+                                            "confirmacao": aprov.RESPOSTA_CLIQUE})
+
+        sinc_ok, sinc_msg = False, ""
         try:
-            base.update(await _gravar_chave(vinc, chave))
+            r = await _com_tentativas("Sincronização com o tribunal", _sincronizar, notas)
+            sinc_ok = bool(r.get("sincronizado", True)) if isinstance(r, dict) else True
+            sinc_msg = ((r or {}).get("mensagem") if isinstance(r, dict) else str(r or "")) or \
+                "Processo judicial sincronizado com o tribunal."
+        except sis2.Sisdpu2LoginNecessario:
+            raise
+        except Exception as e:  # noqa: BLE001 — a chave segue mesmo sem sincronizar
+            sinc_msg = (f"Sincronização com o tribunal NÃO feita ({_resumo_erro(e)[:300]}) — "
+                        f"use o botão \"Sincronizar\" na capa do PAJ no SIS-DPU 2.0.")
+
+        vinc = await _vinculo() or vinc
+
+        async def _chave():
+            # relê o vínculo a cada tentativa: se a anterior gravou e só a
+            # resposta se perdeu, `_gravar_chave` vê a chave lá e não repete.
+            return await _gravar_chave(await _vinculo() or vinc, chave)
+
+        try:
+            base.update(await _com_tentativas("Chave de consulta", _chave, notas))
         except Exception as e:  # noqa: BLE001 — a chave não derruba o cadastro já feito
-            base.update({"chave_gravada": False, "chave_detalhe": f"Falha ao gravar a chave: {type(e).__name__}: {e}"[:300]})
+            base.update({"chave_gravada": False, "chave_detalhe": f"Falha ao gravar a chave: {_resumo_erro(e)}"[:300]})
         _invalidar_caches(idp)
-        msg = (r or {}).get("mensagem") if isinstance(r, dict) else str(r)
-        return {**base, "ok": True, "sincronizado": bool((r or {}).get("sincronizado", True)) if isinstance(r, dict) else True,
+        return {**base, "ok": True, "sincronizado": sinc_ok,
                 "juizo": vinc.get("juizo"), "id_vinculo": vinc.get("id"),
-                "detalhe": msg or "Processo judicial sincronizado com o tribunal."}
+                "detalhe": _com_notas(sinc_msg, notas)}
     except sis2.Sisdpu2LoginNecessario:
         return {**base, "ok": False, "detalhe": "Sessão do SIS-DPU 2.0 encerrada — reconecte e repita o cadastro do processo."}
     except Exception as e:  # noqa: BLE001
-        return {**base, "ok": False, "detalhe": f"{type(e).__name__}: {e}"[:400]}
+        return {**base, "ok": False, "detalhe": _com_notas(f"{type(e).__name__}: {e}"[:400], notas)}
 
 
 async def _total_movimentacoes(id_processo: int) -> Optional[int]:
@@ -283,6 +397,7 @@ async def movimentar_paj(pajs: list[dict], descricao: str, fase: str, anexos: Op
     if aviso:
         return {"fonte": "mcp-sisdpu2", "ok": False, "status": "falha", "pajs": numeros, "detalhe": aviso}
     paj = pajs[0]
+    notas: list[str] = []
     try:
         idp = await _id_processo(paj)
         op = await asyncio.to_thread(_catalogo, "movimentacao_opcoes", {"idProcesso": idp})
@@ -300,7 +415,11 @@ async def movimentar_paj(pajs: list[dict], descricao: str, fase: str, anexos: Op
             caminho = Path(a.get("caminho") or "")
             if not caminho.is_file():
                 continue
-            ids_arquivos += await asyncio.to_thread(_enviar_anexo, caminho, a.get("descricao") or "")
+            # reenviar um anexo é inofensivo (arquivo solto, só entra no PAJ
+            # quando a movimentação é confirmada com o id dele)
+            ids_arquivos += await _com_tentativas(
+                f"Envio do anexo {caminho.name}",
+                lambda c=caminho, d=a.get("descricao") or "": asyncio.to_thread(_enviar_anexo, c, d), notas)
             nomes_anexos.append(a.get("nome") or caminho.name)
             # para a tabela de anexos do modal (descrição dada pelo Defensor a cada um)
             anexos_ficha.append({"nome": caminho.name, "descricao": a.get("descricao") or "",
@@ -309,12 +428,12 @@ async def movimentar_paj(pajs: list[dict], descricao: str, fase: str, anexos: Op
                 "descricao": _html_da_descricao(descricao, descricao_html)}
         if ids_arquivos:
             args["idsArquivos"] = ids_arquivos
-        ficha = await asyncio.to_thread(sis2.chamar_escrita, "movimentacao_preparar", args)
-        ficha_txt = ficha if isinstance(ficha, str) else str(ficha)
-        token = re.search(r"Token de confirma\w*:\s*([0-9a-f]+)", ficha_txt, re.I)
-        if not token:
-            return {"fonte": "mcp-sisdpu2", "ok": False, "status": "falha", "pajs": numeros,
-                    "detalhe": f"O SIS-DPU 2.0 recusou o preparo: {aprov.ficha_para_exibir(ficha_txt)[:600]}"}
+        try:
+            ficha_txt, token = await _com_tentativas(
+                "Preparo da movimentação",
+                lambda: _preparar("movimentacao_preparar", args, "O SIS-DPU 2.0 recusou o preparo"), notas)
+        except RecusaDefinitiva as e:
+            return {"fonte": "mcp-sisdpu2", "ok": False, "status": "falha", "pajs": numeros, "detalhe": str(e)}
         if dry_run and COLETA_FICHAS.get() is None:
             return {"fonte": "mcp-sisdpu2", "ok": True, "status": "dry_run", "pajs": numeros, "anexos": nomes_anexos,
                     "detalhe": "Ficha conferida pelo SIS-DPU 2.0 (nada gravado).",
@@ -327,21 +446,52 @@ async def movimentar_paj(pajs: list[dict], descricao: str, fase: str, anexos: Op
         if not resposta:
             return {"fonte": "mcp-sisdpu2", "ok": False, "status": "falha", "pajs": numeros,
                     "detalhe": "Movimentação NÃO gravada: a ficha não foi confirmada pelo Defensor."}
-        r = await asyncio.to_thread(sis2.chamar_escrita, "movimentacao_confirmar",
-                                    {**args, "token": token.group(1), "confirmacao": resposta})
-        if not isinstance(r, dict) or not r.get("idsGerados"):
-            return {"fonte": "mcp-sisdpu2", "ok": False, "status": "falha", "pajs": numeros,
-                    "detalhe": f"Resultado inesperado do SIS-DPU 2.0 — CONFIRA no PAJ antes de repetir: {str(r)[:300]}"}
+        # Total de movimentações ANTES de confirmar: se uma tentativa falhar,
+        # a seguinte só roda se o total não tiver subido (nunca duplica).
+        total_antes = await _total_movimentacoes(idp)
+        tokens = [token]
+
+        async def _confirmar():
+            tk = tokens.pop() if tokens else (await _preparar(
+                "movimentacao_preparar", args, "O SIS-DPU 2.0 recusou o preparo"))[1]
+            r = await asyncio.to_thread(sis2.chamar_escrita, "movimentacao_confirmar",
+                                        {**args, "token": tk, "confirmacao": resposta})
+            if not isinstance(r, dict) or not r.get("idsGerados"):
+                raise RuntimeError(f"Resultado inesperado do SIS-DPU 2.0: {str(r)[:300]}")
+            return r
+
+        async def _ja_movimentou():
+            agora = await _total_movimentacoes(idp)
+            return {"idsGerados": ["conferido"]} if (total_antes is not None and agora is not None
+                                                      and agora > total_antes) else None
+
+        await _com_tentativas("Movimentação", _confirmar, notas,
+                              ja_feito=_ja_movimentou if total_antes is not None else None)
         _invalidar_caches(idp)
         seq = await _total_movimentacoes(idp)
         return {"fonte": "mcp-sisdpu2", "ok": True, "status": "movimentado", "pajs": numeros, "anexos": nomes_anexos, "mov_seq": seq,
-                "detalhe": "Movimentação gravada no SIS-DPU 2.0" + (f" · Mov {seq}" if seq else "")}
+                "detalhe": _com_notas("Movimentação gravada no SIS-DPU 2.0" + (f" · Mov {seq}" if seq else ""), notas)}
     except sis2.Sisdpu2LoginNecessario:
         return {"fonte": "mcp-sisdpu2", "ok": False, "status": "falha", "pajs": numeros,
                 "detalhe": "Painel não conectado ao SIS-DPU 2.0 — conecte em Configurações › SISDPU › Fonte de dados."}
     except Exception as e:  # noqa: BLE001
         return {"fonte": "mcp-sisdpu2", "ok": False, "status": "falha", "pajs": numeros,
-                "detalhe": f"SIS-DPU 2.0: {e}" + ("" if "NADA foi gravado" in str(e) else " — CONFIRA no PAJ antes de repetir.")}
+                "detalhe": _com_notas(f"SIS-DPU 2.0: {e}" + ("" if "NADA foi gravado" in str(e) or isinstance(e, RecusaDefinitiva)
+                                                         else " — CONFIRA no PAJ antes de repetir."), notas)}
+
+
+async def _marca_tramites(id_processo: int) -> Optional[tuple]:
+    """Assinatura do histórico de trâmites (total + o mais recente) — muda
+    quando um trâmite novo entra. None se não deu para ler."""
+    try:
+        r = await asyncio.to_thread(sis2.chamar, "tramite_historico",
+                                    {"idProcesso": id_processo, "limite": 1, "pagina": 1})
+        if not isinstance(r, dict):
+            return None
+        topo = (r.get("itens") or [{}])[0]
+        return (r.get("total"), str(topo.get("idTramite") or topo.get("id") or ""), str(topo.get("dataTramite") or ""))
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _iso(data_br: Optional[str]) -> Optional[str]:
@@ -360,6 +510,7 @@ async def tramitar_paj(pajs: list[dict], grupo: Optional[str] = None, usuarios: 
         return {"fonte": "mcp-sisdpu2", "ok": False, "status": "falha", "pajs": numeros,
                 "detalhe": "O SIS-DPU 2.0 não tramita para usuários, só para caixa de grupo da unidade."}
     paj = pajs[0]
+    notas: list[str] = []
     try:
         idp = await _id_processo(paj)
         destinos = await asyncio.to_thread(_catalogo, "tramite_destinos", {})
@@ -376,12 +527,12 @@ async def tramitar_paj(pajs: list[dict], grupo: Optional[str] = None, usuarios: 
             args["dataPrazo"] = _iso(prazo_data)
             if prazo_desc:
                 args["descricaoPrazo"] = prazo_desc
-        ficha = await asyncio.to_thread(sis2.chamar_escrita, "tramite_interno_preparar", args)
-        ficha_txt = ficha if isinstance(ficha, str) else str(ficha)
-        token = re.search(r"Token de confirma\w*:\s*([0-9a-f]+)", ficha_txt, re.I)
-        if not token:
-            return {"fonte": "mcp-sisdpu2", "ok": False, "status": "falha", "pajs": numeros,
-                    "detalhe": f"O SIS-DPU 2.0 recusou o preparo: {aprov.ficha_para_exibir(ficha_txt)[:600]}"}
+        try:
+            ficha_txt, token = await _com_tentativas(
+                "Preparo da tramitação",
+                lambda: _preparar("tramite_interno_preparar", args, "O SIS-DPU 2.0 recusou o preparo"), notas)
+        except RecusaDefinitiva as e:
+            return {"fonte": "mcp-sisdpu2", "ok": False, "status": "falha", "pajs": numeros, "detalhe": str(e)}
         if dry_run and COLETA_FICHAS.get() is None:
             return {"fonte": "mcp-sisdpu2", "ok": True, "status": "dry_run", "pajs": numeros,
                     "detalhe": "Ficha conferida pelo SIS-DPU 2.0 (nada gravado).",
@@ -393,19 +544,36 @@ async def tramitar_paj(pajs: list[dict], grupo: Optional[str] = None, usuarios: 
         if not resposta:
             return {"fonte": "mcp-sisdpu2", "ok": False, "status": "falha", "pajs": numeros,
                     "detalhe": "Tramitação NÃO gravada: a ficha não foi confirmada pelo Defensor."}
-        r = await asyncio.to_thread(sis2.chamar_escrita, "tramite_interno_confirmar",
-                                    {**args, "token": token.group(1), "confirmacao": resposta})
-        if isinstance(r, str) and re.search(r"recusad|erro|falh", r, re.I):
-            return {"fonte": "mcp-sisdpu2", "ok": False, "status": "falha", "pajs": numeros, "detalhe": f"SIS-DPU 2.0: {r[:300]}"}
+        # Último trâmite ANTES de confirmar: se uma tentativa falhar, a
+        # seguinte só roda se nenhum trâmite novo tiver aparecido.
+        marca_antes = await _marca_tramites(idp)
+        tokens = [token]
+
+        async def _confirmar():
+            tk = tokens.pop() if tokens else (await _preparar(
+                "tramite_interno_preparar", args, "O SIS-DPU 2.0 recusou o preparo"))[1]
+            r = await asyncio.to_thread(sis2.chamar_escrita, "tramite_interno_confirmar",
+                                        {**args, "token": tk, "confirmacao": resposta})
+            if isinstance(r, str) and re.search(r"recusad|erro|falh", r, re.I):
+                raise RuntimeError(f"SIS-DPU 2.0: {r[:300]}")
+            return r
+
+        async def _ja_tramitou():
+            agora = await _marca_tramites(idp)
+            return True if (marca_antes is not None and agora is not None and agora != marca_antes) else None
+
+        await _com_tentativas("Tramitação", _confirmar, notas,
+                              ja_feito=_ja_tramitou if marca_antes is not None else None)
         _invalidar_caches(idp)
         return {"fonte": "mcp-sisdpu2", "ok": True, "status": "tramitado", "pajs": numeros,
-                "detalhe": f"Tramitado no SIS-DPU 2.0 para {g.get(campo)}"}
+                "detalhe": _com_notas(f"Tramitado no SIS-DPU 2.0 para {g.get(campo)}", notas)}
     except sis2.Sisdpu2LoginNecessario:
         return {"fonte": "mcp-sisdpu2", "ok": False, "status": "falha", "pajs": numeros,
                 "detalhe": "Painel não conectado ao SIS-DPU 2.0 — conecte em Configurações › SISDPU › Fonte de dados."}
     except Exception as e:  # noqa: BLE001
         return {"fonte": "mcp-sisdpu2", "ok": False, "status": "falha", "pajs": numeros,
-                "detalhe": f"SIS-DPU 2.0: {e}" + ("" if "NADA foi gravado" in str(e) else " — CONFIRA no PAJ antes de repetir.")}
+                "detalhe": _com_notas(f"SIS-DPU 2.0: {e}" + ("" if "NADA foi gravado" in str(e) or isinstance(e, RecusaDefinitiva)
+                                                         else " — CONFIRA no PAJ antes de repetir."), notas)}
 
 
 async def listar_grupos_destino() -> list[str]:
