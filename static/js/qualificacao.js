@@ -7,6 +7,33 @@ function qualificacaoApp(pajNorm) {
         aberto: false, carregando: false, salvando: false, completando: false, erro: '', aviso: '',
         q: null, vinculos: [], eprocAutor: [], eprocRep: [],
         _timer: null,
+        enderecosPara: null,   // índice da pessoa cujo endereço está sendo escolhido
+
+        enderecoTxt(e) {
+            e = e || {};
+            const cidade = [e.municipio, e.uf].filter(Boolean).join('/');
+            return [e.logradouro, e.numero && ('nº ' + e.numero), e.complemento, e.bairro, cidade, e.cep && ('CEP ' + e.cep)]
+                .filter(Boolean).join(', ');
+        },
+        _chaveEnd(e) {
+            e = e || {};
+            const n = (s) => (s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+            return n(e.logradouro) + '|' + n(e.numero) + '|' + (e.cep || '').replace(/\D/g, '');
+        },
+        enderecoEmUso(e) {
+            const p = this.q && this.enderecosPara !== null ? this.q.pessoas[this.enderecosPara] : null;
+            return !!(p && p.endereco && p.endereco.logradouro) && this._chaveEnd(p.endereco) === this._chaveEnd(e.endereco);
+        },
+        usarEndereco(e) {
+            const p = this.q.pessoas[this.enderecosPara];
+            if (!p) return;
+            p.endereco = Object.assign({ logradouro: '', numero: '', complemento: '', bairro: '', municipio: '', uf: '', cep: '' }, e.endereco);
+            p.evidencias = p.evidencias || {};
+            p.evidencias.endereco = 'escolhido: ' + e.fonte + (e.pessoa ? ' — ' + e.pessoa : '') + (e.relacao ? ' (' + e.relacao + ')' : '');
+            this.editar(p, 'endereco');
+            this.enderecosPara = null;
+            showToast('Endereço aplicado — clique em Salvar para gravar.', 'success');
+        },
 
         async abrir() {
             this.aberto = true; this.erro = ''; this.aviso = ''; this.carregando = true;

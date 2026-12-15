@@ -121,8 +121,12 @@
                                 {{ campo('E-mail', 'email') }}
                             </div>
                             <div class="text-[11px] font-semibold uppercase tracking-wide text-base-content/50 mt-4 mb-1 pt-3 border-t border-base-200 flex items-center gap-1">Endereço
-                                <span class="badge badge-xs normal-case font-normal" x-show="fonte(p, 'endereco')" :class="corFonte(fonte(p, 'endereco'))" x-text="fonteCurta(fonte(p, 'endereco'))"></span>
+                                <span class="badge badge-xs normal-case font-normal" x-show="fonte(p, 'endereco')" :class="corFonte(fonte(p, 'endereco'))"
+                                      :title="fonte(p, 'endereco') + (evidencia(p, 'endereco') ? ' — ' + evidencia(p, 'endereco') : '')" x-text="fonteCurta(fonte(p, 'endereco'))"></span>
                                 <span x-show="p.papel === 'representante' && !p.endereco.logradouro" class="normal-case font-normal text-base-content/50">(vazio = mesmo endereço do(a) autor(a))</span>
+                                <a href="#" class="link link-primary normal-case font-normal ml-2" x-show="(q.enderecos || []).length"
+                                   @click.prevent="enderecosPara = i"
+                                   x-text="'ver endereços identificados no PAJ (' + (q.enderecos || []).length + ')'"></a>
                             </div>
                             <div class="grid grid-cols-2 md:grid-cols-6 xl:grid-cols-8 gap-x-3 gap-y-2 text-sm">
                                 {{ campo_end('Logradouro', 'logradouro', 'md:col-span-2') }}
@@ -205,6 +209,43 @@
                     </div>
                 </div>
             </template>
+            </div>
+        </div>
+    </div>
+
+    <!-- Endereços identificados no PAJ (SIS 2 + documentos, inclusive de terceiros) -->
+    <div class="modal" :class="{'modal-open': enderecosPara !== null}">
+        <div class="modal-box w-11/12 max-w-4xl">
+            <div class="flex items-start justify-between gap-2 mb-3">
+                <div>
+                    <h3 class="font-bold text-lg">Endereços identificados no PAJ</h3>
+                    <p class="text-xs text-base-content/60">Escolha o endereço de
+                        <strong x-text="(q && enderecosPara !== null && q.pessoas[enderecosPara]) ? q.pessoas[enderecosPara].nome : ''"></strong>
+                        — documento de origem e pessoa a que o endereço está relacionado.</p>
+                </div>
+                <button type="button" class="btn btn-sm btn-circle btn-ghost" @click="enderecosPara = null">✕</button>
+            </div>
+            <div class="flex flex-col gap-2" x-show="q">
+                <template x-for="(e, k) in (q ? (q.enderecos || []) : [])" :key="k">
+                    <div class="rounded-lg border p-3 flex items-start justify-between gap-3"
+                         :class="enderecoEmUso(e) ? 'border-success bg-success/5' : 'border-base-300'">
+                        <div class="min-w-0 text-sm">
+                            <div class="font-medium" x-text="enderecoTxt(e.endereco)"></div>
+                            <div class="text-xs text-base-content/70 mt-0.5">
+                                <span x-text="e.pessoa || '(pessoa não identificada)'"></span><span x-show="e.relacao" x-text="' · ' + e.relacao"></span>
+                            </div>
+                            <div class="text-xs text-base-content/50 mt-0.5">Documento: <span x-text="e.fonte"></span></div>
+                            <div class="text-[11px] italic text-base-content/50 mt-0.5" x-show="e.trecho" x-text="'“' + e.trecho + '”'"></div>
+                        </div>
+                        <div class="shrink-0">
+                            <span x-show="enderecoEmUso(e)" class="badge badge-success badge-sm">em uso</span>
+                            <button type="button" class="btn btn-primary btn-xs" x-show="!enderecoEmUso(e)" @click="usarEndereco(e)">Usar este endereço</button>
+                        </div>
+                    </div>
+                </template>
+            </div>
+            <div class="modal-action mt-3">
+                <button type="button" class="btn btn-ghost btn-sm" @click="enderecosPara = null">Fechar</button>
             </div>
         </div>
     </div>

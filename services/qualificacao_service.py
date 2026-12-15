@@ -297,6 +297,11 @@ async def atualizar_do_sis2(paj_norm: str) -> dict:
             novas.append(rep)
 
     q = _mesclar(ler(paj_norm), novas)
+    for n in novas:  # endereço do cadastro também fica na lista para escolha
+        if (n.get("fontes") or {}).get("endereco") == "SIS 2":
+            registrar_endereco(q, n.get("endereco") or {}, pessoa=n.get("nome", ""),
+                               relacao="cadastro do " + ("assistido" if n.get("papel") == "autor" else "representante"),
+                               fonte="SIS-DPU 2.0")
     q["sis2_em"] = datetime.now().isoformat(timespec="seconds")
     return salvar(paj_norm, q)
 
@@ -517,6 +522,9 @@ _DOCS_QUALIFICACAO = [
     r"\brg\b|\bcin\b|identidade|\bcnh\b|habilitacao|\bcpf\b|documento de identifica",
     r"certidao.*(nascimento|casamento)|nascimento|casamento",
     r"comprovante de (residencia|endereco)|endereco|residencia",
+    # CadÚnico: endereço da família com a pessoa como componente (o arquivo
+    # "CAD unico" do PAJ 2026/029-04291 ficava de fora — 14/12/2026)
+    r"cad ?unico|cadastro unico|folha resumo",
     r"curatela|curador|interdi",
     r"formulario|ficha|narrativa|reducao a termo|termo de atendimento|veracidade",
     r"ctps|carteira de trabalho",
@@ -525,6 +533,27 @@ _DOCS_QUALIFICACAO = [
 _MAX_POR_DOC = 5000
 _MAX_SOCIOECONOMICO = 15000
 _MAX_TOTAL = 50000
+
+# Pelo CONTEÚDO (texto já extraído): todo documento que traga um comprovante
+# de residência (fatura de luz/água, declaração) ou a folha do CadÚnico vai
+# para a IA, mesmo com nome de arquivo genérico ou dentro de um compilado
+# (Defensor, 14/12/2026).
+_RE_COMPROVANTE_TXT = re.compile(
+    r"comprovante de (residencia|endereco)|declaracao de (residencia|endereco)|conta de (luz|energia|agua)"
+    r"|consumo faturado|\bkwh\b|leitura (anterior|atual)|\b(copel|sanepar|celesc|cemig|sabesp|casan|corsan|enel)\b")
+_RE_CADUNICO_TXT = re.compile(r"folha resumo|cadastro unico|endereco da familia|codigo familiar")
+_PRIO_ENDERECO = 3
+_JANELA_ANTES = 1500
+
+
+def _pos_endereco(texto: str) -> int | None:
+    """Posição, no texto ORIGINAL, do 1º comprovante de residência / folha do
+    CadÚnico, ou None. A normalização tira só os acentos (um caractere por
+    caractere), então as posições batem com o original."""
+    t = "".join(c for c in unicodedata.normalize("NFD", texto or "") if not unicodedata.combining(c)).lower()
+    m = _RE_COMPROVANTE_TXT.search(t) or _RE_CADUNICO_TXT.search(t)
+    return m.start() if m else None
+
 
 CAMPOS_IA = ["sexo", "nacionalidade", "estado_civil", "profissao", "rg", "orgao_rg", "nascimento", "nome_mae"]
 
@@ -551,9 +580,16 @@ def _docs_para_ia(paj_norm: str) -> list[tuple[str, str]]:
             if re.search(pad, n):
                 cands.append((prio, fonte.name, fonte))
                 break
+        else:
+            # nome genérico: entra se o TEXTO já extraído trouxer comprovante
+            # de residência / CadÚnico (sem OCR novo)
+            if fonte.suffix.lower() == ".txt":
+                with contextlib.suppress(Exception):
+                    if _pos_endereco(fonte.read_text(encoding="utf-8", errors="replace")) is not None:
+                        cands.append((_PRIO_ENDERECO, fonte.name, fonte))
     for pdf in sorted((pasta / "Ajuizamento").glob("*.pdf")) if (pasta / "Ajuizamento").is_dir() else []:
         n = _norm(re.sub(r"^\d+\s*-\s*", "", pdf.stem)).replace("_", " ")
-        for prio, pad in enumerate(_DOCS_QUALIFICACAO[:4]):  # identidade, certidões, endereço, curatela
+        for prio, pad in enumerate(_DOCS_QUALIFICACAO[:6]):  # identidade, certidões, endereço, CadÚnico, curatela
             if re.search(pad, n):
                 cands.append((prio, f"Ajuizamento/{pdf.name}", pdf))
                 break
@@ -578,7 +614,14 @@ def _docs_para_ia(paj_norm: str) -> list[tuple[str, str]]:
         except Exception:  # noqa: BLE001
             continue
         limite = _MAX_SOCIOECONOMICO if re.search(r"socioeconomic", _norm(nome)) else _MAX_POR_DOC
-        texto = re.sub(r"[ \t]+", " ", texto).strip()[:limite]
+        texto = re.sub(r"[ \t]+", " ", texto).strip()
+        pos = _pos_endereco(texto)
+        if pos is not None and pos > limite - 1000:
+            # comprovante/CadÚnico no meio de um compilado: o início + o trecho dele
+            ini = max(0, pos - _JANELA_ANTES)
+            texto = texto[:limite // 2] + "\n[…]\n" + texto[ini:ini + limite]
+        else:
+            texto = texto[:limite]
         # texto INTEIRO: documentos diferentes podem abrir com o mesmo cabeçalho
         # de assinatura digital (CIN e CNHs do PAJ 2026/029-04286)
         assinatura = re.sub(r"\s+", "", texto)
@@ -695,11 +738,15 @@ Regras obrigatórias:
 - Nunca deduza o sexo pelo nome. Sexo só quando o documento disser (campo "sexo", certidão de nascimento) ou quando o próprio documento qualificar a pessoa no feminino/masculino ("brasileira", "solteira", "portadora").
 - Formatos: sexo "M" ou "F"; nascimento "dd/mm/aaaa"; nacionalidade, estado civil e profissão em minúsculas, concordando com o sexo (ex.: "brasileira", "solteira", "estoquista"); rg só o número; orgao_rg como "SSP/PR"; nome_mae em maiúsculas.
 - profissao: a ocupação declarada; situações como "desempregado(a)", "do lar", "aposentado(a)", "estudante" também valem como profissão na qualificação (concorde com o sexo: "desempregada").
-- endereco: objeto {logradouro, numero, complemento, bairro, municipio, uf, cep}, logradouro com o tipo por extenso ("Rua", "Avenida").
+- endereco: objeto {logradouro, numero, complemento, bairro, municipio, uf, cep}, logradouro com o tipo por extenso ("Rua", "Avenida"), cep só com os 8 dígitos ou no formato 00000-000.
+- O campo "endereco" de uma pessoa pode ser preenchido por: documento em nome da própria pessoa; Formulário Socioeconômico; folha do CadÚnico (Cadastro Único) em que a pessoa conste como componente da família (o "endereço da família" é o dela); ou comprovante de residência em nome de familiar identificado com segurança (ex.: titular com o mesmo nome do "nome_mae" da pessoa, ou componente da mesma família no CadÚnico). Comprovante em nome de terceiro sem vínculo comprovado NÃO preenche o campo — vai só para a lista "enderecos".
+- Se dois documentos trazem o mesmo endereço com CEP diferente (erro de leitura/OCR), use o CEP do documento mais legível (CadÚnico, formulário) e confira o município.
 - Para cada campo preenchido informe "fonte" (o nome do arquivo, exatamente como aparece no cabeçalho) e "trecho" (até 120 caracteres copiados do documento que comprovam o dado).
+- Além dos campos, liste em "enderecos" TODOS os endereços encontrados nos documentos (comprovantes de residência, CadÚnico, formulários, fichas, certidões etc.), um por endereço distinto, mesmo os de terceiros e mesmo que não preencham campo algum: "valor" (mesmo objeto de endereco), "pessoa" (nome de quem o documento associa ao endereço: titular da conta, responsável/família do CadÚnico, declarante), "relacao" (curto: "a própria pessoa", "mãe da autora", "família no CadÚnico", "terceiro sem vínculo identificado" etc.), "fonte" e "trecho".
 
 Responda SOMENTE com um JSON, sem texto antes ou depois, no formato:
-{"pessoas": [{"ref": 0, "campos": {"estado_civil": {"valor": "solteira", "fonte": "arquivo.txt", "trecho": "..."}}}]}
+{"pessoas": [{"ref": 0, "campos": {"estado_civil": {"valor": "solteira", "fonte": "arquivo.txt", "trecho": "..."}}}],
+ "enderecos": [{"valor": {"logradouro": "Rua X", "numero": "1", "complemento": "", "bairro": "", "municipio": "", "uf": "", "cep": ""}, "pessoa": "NOME", "relacao": "mãe da autora", "fonte": "arquivo.txt", "trecho": "..."}]}
 
 PESSOAS (o que já se sabe e o que falta):
 {pessoas}
@@ -730,11 +777,11 @@ async def completar_pelos_documentos(paj_norm: str) -> dict:
     pessoas_ia = []
     for i, p in enumerate(q.get("pessoas") or []):
         vazios = _vazios(p)
-        if not vazios:
-            continue
-        conhecido = {k: p.get(k) for k in ("papel", "vinculo", "nome", "cpf", "nascimento", "sexo") if p.get(k)}
+        conhecido = {k: p.get(k) for k in ("papel", "vinculo", "nome", "cpf", "nascimento", "sexo", "nome_mae")
+                     if p.get(k)}
         pessoas_ia.append({"ref": i, **conhecido, "campos_vazios": vazios})
-    if not pessoas_ia:
+    # sem lacunas, roda só se a lista de endereços ainda não foi levantada
+    if not any(p["campos_vazios"] for p in pessoas_ia) and q.get("enderecos_ia_em"):
         return {"qualificacao": q, "preenchidos": [], "detalhe": "Não há lacunas a completar."}
     docs = await asyncio.to_thread(_docs_para_ia, paj_norm)
     if not docs:
@@ -780,8 +827,84 @@ async def completar_pelos_documentos(paj_norm: str) -> dict:
                 p.setdefault("fontes", {})[campo] = "IA: " + re.sub(r"^seq\d+\s*-\s*\d+\s*-\s*", "", fonte)
                 p.setdefault("evidencias", {})[campo] = _limpo(dado.get("trecho"))[:160]
                 preenchidos.append(f"{p.get('nome', '?').split(' ')[0]}: {campo.replace('_', ' ')}")
-    q["ia_em"] = datetime.now().isoformat(timespec="seconds")
+    # todos os endereços achados (inclusive de terceiros) ficam para escolha no modal
+    for e in resp.get("enderecos") or []:
+        with contextlib.suppress(Exception):
+            fonte = str(e.get("fonte") or "")
+            valor = e.get("valor")
+            if fonte not in nomes_docs or not isinstance(valor, dict) or not valor.get("logradouro"):
+                continue
+            registrar_endereco(q, {c: _limpo(valor.get(c)) for c in CAMPOS_ENDERECO},
+                               pessoa=_limpo(e.get("pessoa")), relacao=_limpo(e.get("relacao")),
+                               fonte=re.sub(r"^seq\d+\s*-\s*\d+\s*-\s*", "", fonte),
+                               trecho=_limpo(e.get("trecho"))[:160])
+    preenchidos += _endereco_pela_lista(q)
+    for p in q.get("pessoas") or []:  # o que a IA pôs no campo também entra na lista
+        if str((p.get("fontes") or {}).get("endereco", "")).startswith("IA:"):
+            registrar_endereco(q, p.get("endereco") or {}, pessoa=p.get("nome", ""), relacao="a própria pessoa",
+                               fonte=p["fontes"]["endereco"][4:].strip(),
+                               trecho=(p.get("evidencias") or {}).get("endereco", ""))
+    agora = datetime.now().isoformat(timespec="seconds")
+    q["ia_em"] = q["enderecos_ia_em"] = agora
     q = salvar(paj_norm, q)
-    return {"qualificacao": q, "preenchidos": preenchidos,
-            "detalhe": (f"{len(preenchidos)} campo(s) preenchido(s) pelos documentos — confira as fontes."
-                        if preenchidos else "A IA não achou nos documentos os dados que faltam.")}
+    n_end = len(q.get("enderecos") or [])
+    detalhe = (f"{len(preenchidos)} campo(s) preenchido(s) pelos documentos — confira as fontes."
+               if preenchidos else "A IA não achou nos documentos os dados que faltam.")
+    if n_end:
+        detalhe += f" {n_end} endereço(s) identificado(s) no PAJ — veja em \"ver endereços identificados no PAJ\"."
+    return {"qualificacao": q, "preenchidos": preenchidos, "detalhe": detalhe}
+
+
+def _endereco_pela_lista(q: dict) -> list[str]:
+    """Autor ainda sem endereço (IA não preencheu o campo): usa o da lista
+    associado à PRÓPRIA pessoa (ex.: família no CadÚnico) ou, na falta, à mãe
+    dela (nome_mae); município/UF/bairro/CEP vazios são completados por outro
+    documento com o mesmo logradouro+nº. Terceiros nunca entram sozinhos."""
+    lista = q.get("enderecos") or []
+    feitos = []
+    for p in q.get("pessoas") or []:
+        if "endereco" not in _vazios(p):
+            continue
+        escolha = None
+        for alvo in (p.get("nome"), p.get("nome_mae")):
+            if not alvo:
+                continue
+            escolha = next((x for x in lista if x.get("fonte") != "SIS-DPU 2.0"
+                            and _norm(x.get("pessoa")) == _norm(alvo)), None)
+            if escolha:
+                break
+        if not escolha:
+            continue
+        end = dict(escolha["endereco"])
+        base = _chave_endereco(end).rsplit("|", 1)[0]
+        for x in lista:
+            if _chave_endereco(x.get("endereco") or {}).rsplit("|", 1)[0] == base:
+                for c in ("bairro", "municipio", "uf", "cep"):
+                    if not end.get(c) and (x["endereco"] or {}).get(c):
+                        end[c] = x["endereco"][c]
+        p["endereco"] = {c: _limpo(end.get(c)) for c in CAMPOS_ENDERECO}
+        p.setdefault("fontes", {})["endereco"] = "IA: " + escolha.get("fonte", "")
+        p.setdefault("evidencias", {})["endereco"] = (
+            (escolha.get("trecho") or "") + (f" ({escolha.get('relacao')})" if escolha.get("relacao") else ""))[:160]
+        feitos.append(f"{(p.get('nome') or '?').split(' ')[0]}: endereco")
+    return feitos
+
+
+def _chave_endereco(e: dict) -> str:
+    cep = re.sub(r"\D", "", e.get("cep") or "")
+    log = re.sub(r"^(rua|r|avenida|av|travessa|tv|estrada|rodovia|alameda)\.?\s+", "", _norm(e.get("logradouro")))
+    return f"{log}|{_norm(e.get('numero'))}|{cep}"
+
+
+def registrar_endereco(q: dict, end: dict, pessoa: str, relacao: str, fonte: str, trecho: str = "") -> None:
+    """Acrescenta um endereço à lista `q["enderecos"]` (sem repetir o mesmo
+    logradouro+nº+CEP vindo do mesmo documento)."""
+    end = {c: _limpo((end or {}).get(c)) for c in CAMPOS_ENDERECO}
+    if not end["logradouro"]:
+        return
+    lista = q.setdefault("enderecos", [])
+    chave = _chave_endereco(end)
+    for x in lista:
+        if _chave_endereco(x.get("endereco") or {}) == chave and x.get("fonte") == fonte:
+            return
+    lista.append({"endereco": end, "pessoa": pessoa, "relacao": relacao, "fonte": fonte, "trecho": trecho})
