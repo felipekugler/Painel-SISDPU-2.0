@@ -1406,6 +1406,41 @@
         </div>
     </div>
 
+    <!-- "Dar mera ciência" em segundo plano (16/12/2026) — andamento e aviso de
+         falha em QUALQUER tela; ver static/js/mera_ciencia_global.js. -->
+    <div x-data="meraCienciaGlobal()">
+        <div class="fixed bottom-4 left-4 flex flex-col gap-2 w-80 max-w-[90vw]" style="z-index: 900"
+             x-show="ativos.length" x-cloak>
+            <template x-for="t in ativos" :key="t.chave">
+                <div class="bg-base-100 border border-base-300 shadow-lg rounded-lg px-3 py-2 text-xs">
+                    <div class="flex items-center gap-2 font-semibold">
+                        <span class="loading loading-spinner loading-xs text-warning"></span>
+                        <span x-text="'Mera ciência — ' + fmtProcesso(t.processo)"></span>
+                    </div>
+                    <div class="text-base-content/60 mt-0.5 truncate" :title="t.status" x-text="t.status"></div>
+                </div>
+            </template>
+        </div>
+        <div class="modal" :class="{'modal-open': falhas.length}" style="z-index: 1100" x-cloak>
+            <div class="modal-box w-11/12 max-w-xl">
+                <h3 class="font-bold text-base text-center bg-error/10 text-error border border-error/40 rounded-md py-2">Falha na mera ciência — confira</h3>
+                <div class="py-3 text-sm space-y-1">
+                    <div><span class="text-base-content/70">Processo:</span>
+                        <span class="font-medium" x-text="fmtProcesso((falhas[0] || {}).processo)"></span></div>
+                    <div x-show="(falhas[0] || {}).paj"><span class="text-base-content/70">PAJ:</span>
+                        <span class="font-medium" x-text="(falhas[0] || {}).paj"></span></div>
+                    <div class="text-error font-medium whitespace-pre-line" x-text="(falhas[0] || {}).msg"></div>
+                    <p class="text-xs text-base-content/60 pt-1">Confira no e-proc e no SISDPU o que chegou a ser lançado antes de tentar de novo.</p>
+                </div>
+                <div class="modal-action">
+                    <span class="text-xs text-base-content/60 mr-auto self-center" x-show="falhas.length > 1"
+                          x-text="'+' + (falhas.length - 1) + ' outra(s) falha(s)'"></span>
+                    <button type="button" class="btn btn-sm" @click="fecharFalha()">Fechar</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- Pipeline modal (compartilhado) -->
     {% include "partials/pipeline_modal.html" %}
 
@@ -1484,7 +1519,8 @@
     <script src="/static/js/acoes_sisdpu.js?v={{ app_version }}-cx2"></script>
     <script src="/static/js/acoes_eproc.js?v={{ app_version }}-im2"></script>
     <script src="/static/js/movimentar_conjunto.js?v={{ app_version }}-lx1"></script>
-    <script src="/static/js/processo_judicial.js?v={{ app_version }}-mc7"></script>
+    <script src="/static/js/processo_judicial.js?v={{ app_version }}-mc8"></script>
+    <script src="/static/js/mera_ciencia_global.js?v={{ app_version }}-mc1"></script>
     <script src="/static/js/lembretes_eproc.js?v={{ app_version }}"></script>
     <script src="/static/js/eventos_processo.js?v={{ app_version }}"></script>
     <script src="/static/js/minuta_ia.js?v={{ app_version }}-im2"></script>

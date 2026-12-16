@@ -68,10 +68,9 @@ function processoJudicialBlock(cfg) {
         // a função `resolve` da Promise devolvida por `_confirmarModal`.
         // `fase`: 'confirmando' (checklist + dropdowns + Cancelar/Confirmar).
         // Ao confirmar, o modal FECHA e a execução segue em segundo plano
-        // (pedido do usuário 16/12/2026) — andamento no card flutuante
-        // (`tarefasMc`), falha num aviso em primeiro plano (`falhasMc`).
-        tarefasMc: [],
-        falhasMc: [],
+        // (pedido do usuário 16/12/2026) — andamento e aviso de falha ficam
+        // com o componente GLOBAL (static/js/mera_ciencia_global.js), em
+        // qualquer tela do painel.
         confirmDialog: {
             show: false, resolver: null, fase: 'confirmando', status: '', numeroProcesso: '',
             descricaoAto: '', prazosDisponiveis: [], prazosSelecionados: {},
@@ -708,48 +707,40 @@ function processoJudicialBlock(cfg) {
             window.dispatchEvent(new CustomEvent('mov-tabela-atualizar'));
             try { await this.carregarIntimacoes(idx); } catch (e) { /* ignore */ }
         },
-        _falhaMeraCiencia(numero, msg, paj) {
-            this.falhasMc.push({ numero, paj: paj || '', msg });
-        },
-        _fecharFalhaMc() { this.falhasMc.shift(); },
+
         _executarMeraCienciaSSE(idx, chaveBusy, numero, ato, descricao, eventosSelecionados,
                                  gerenciamentoTipo, gerenciamentoProcuradorValor, gerenciamentoProcuradorRotulo, gerenciar) {
             return new Promise((resolve) => {
-                const tarefa = { id: Date.now() + Math.random(), numero, paj: this._pajLabelAtual(), status: 'Executando…' };
-                this.tarefasMc.push(tarefa);
-                const t = this.tarefasMc[this.tarefasMc.length - 1];  // proxy reativo
-                const encerrar = () => { this.tarefasMc = this.tarefasMc.filter((x) => x.id !== tarefa.id); };
                 const qs = new URLSearchParams({
                     descricao, ato, eventos: (eventosSelecionados || []).join(','),
                     gerenciamento_tipo: gerenciamentoTipo || '',
                     gerenciamento_procurador_valor: gerenciamentoProcuradorValor || '',
                     gerenciamento_procurador_rotulo: gerenciamentoProcuradorRotulo || '',
                     gerenciar: gerenciar ? '1' : '0',
+                    paj: this._pajLabelAtual(),
                 });
                 const es = new EventSource(`/api/intimacoes/${encodeURIComponent(numero)}/dar-mera-ciencia?${qs}`);
-                es.addEventListener('log', (ev) => {
-                    try { t.status = JSON.parse(ev.data).msg; } catch (e) { /* ignore */ }
-                });
+                window.dispatchEvent(new CustomEvent('mera-ciencia-iniciada'));
                 es.addEventListener('done', async (ev) => {
                     let res = {};
                     try { res = JSON.parse(ev.data); } catch (e) { /* ignore */ }
                     this.meraCienciaBusy[chaveBusy] = false;
                     es.close();
-                    encerrar();
                     if (res.ok) {
                         await this._aposSucessoMeraCiencia(idx);
                         resolve();
                         return;
                     }
-                    this._falhaMeraCiencia(numero, res.erro || 'falha desconhecida', tarefa.paj);
+                    // A falha é avisada pelo componente global (o servidor a guarda).
+                    window.dispatchEvent(new CustomEvent('mera-ciencia-iniciada'));
                     await this.carregarIntimacoes(idx);
                     resolve();
                 });
                 es.onerror = () => {
                     this.meraCienciaBusy[chaveBusy] = false;
                     es.close();
-                    encerrar();
-                    this._falhaMeraCiencia(numero, 'Conexão com o servidor perdida antes do fim — confira no e-proc e no SISDPU se a ciência e a movimentação foram lançadas.', tarefa.paj);
+                    // Só esta conexão caiu (ex.: troca de página): o trabalho segue
+                    // no servidor e o componente global avisa se falhar.
                     resolve();
                 };
             });

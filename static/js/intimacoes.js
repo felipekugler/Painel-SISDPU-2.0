@@ -102,13 +102,9 @@ function intimacoesPage() {
                             `Analisando ${j.processo}`, chaveCaso);
                     } else if (j.tipo === 'fila' && !this.filaRodando()) {
                         this._criarJob('/api/intimacoes/analisar-todos', 'Retomando análise em fila…');
-                    } else if (j.tipo === 'mera_ciencia' && chaveCaso && !this.jobRodando(chaveCaso)) {
-                        // Reata sem `descricao` na URL — o job já existe no servidor
-                        // (`_JOBS`), a rota ignora o parâmetro numa reconexão.
-                        const qs = new URLSearchParams({ ato: j.ato });
-                        this._criarJob(`/api/intimacoes/${encodeURIComponent(j.processo)}/dar-mera-ciencia?${qs}`,
-                            `Dando mera ciência — ${j.processo}`, chaveCaso);
                     }
+                    // Mera ciência: acompanhada pelo componente global de base.html
+                    // (static/js/mera_ciencia_global.js), em qualquer tela.
                 }
             } catch (e) { /* melhor não travar a página por causa disso */ }
         },

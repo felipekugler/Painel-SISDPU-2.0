@@ -26,7 +26,10 @@ adotado por `/api/acoes-sisdpu/executar` e `/api/retornos/sincronizar`."""
 from __future__ import annotations
 
 import asyncio
+import collections
 import json
+import time
+import uuid
 
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, JSONResponse
@@ -224,7 +227,7 @@ class _Job:
     ou voltar pra página no meio de uma fila) reata na mesma transmissão em
     vez de recusar ou duplicar o trabalho."""
 
-    __slots__ = ("chave", "processo", "ato", "log", "done", "resultado", "subscribers", "task")
+    __slots__ = ("chave", "processo", "ato", "log", "done", "resultado", "subscribers", "task", "paj")
 
     def __init__(self, chave: str, processo: str | None = None, ato: str | None = None):
         self.chave = chave
@@ -235,6 +238,7 @@ class _Job:
         self.resultado: dict | None = None
         self.subscribers: set[asyncio.Queue] = set()
         self.task: asyncio.Task | None = None
+        self.paj = ""  # rótulo do PAJ (só "Dar mera ciência" — aviso global de falha)
 
     def emitir(self, evento: dict) -> None:
         self.log.append(evento)
@@ -364,14 +368,57 @@ async def _worker_mera_ciencia(job: _Job, processo: str, ato: str, descricao_mov
         resultado = {"ok": False, "erro": f"{type(e).__name__}: {e}"}
         log_cb("erro", f"Falha inesperada: {e}")
     finally:
+        _registrar_fim_mera_ciencia(job, resultado)
         job.concluir(resultado)
         _JOBS.pop(chave, None)
+
+
+# Desfecho das últimas "Dar mera ciência" (pedido do usuário 16/12/2026): a
+# execução corre em segundo plano e o aviso de FALHA tem de chegar em qualquer
+# tela do painel, não só na que disparou. O componente global de base.html
+# (static/js/mera_ciencia_global.js) consulta `/api/mera-ciencia/estado`;
+# cada falha fica aqui até o usuário fechar o aviso. Só em memória — se o
+# painel reiniciar no meio, o front percebe o job sumido sem desfecho e avisa.
+_MC_HISTORICO: collections.deque = collections.deque(maxlen=200)
+
+
+def _registrar_fim_mera_ciencia(job: _Job, resultado: dict | None) -> None:
+    r = resultado or {}
+    _MC_HISTORICO.append({
+        "id": uuid.uuid4().hex, "chave": job.chave, "processo": job.processo or "",
+        "paj": job.paj or "", "ok": bool(r.get("ok")),
+        "msg": "" if r.get("ok") else str(r.get("erro") or "falha desconhecida"),
+        "em": time.time(), "ciente": bool(r.get("ok")),
+    })
+
+
+@router.get("/api/mera-ciencia/estado", response_class=JSONResponse)
+async def api_mera_ciencia_estado():
+    """Em andamento (com a última mensagem de andamento), falhas ainda não
+    vistas e as chaves já concluídas (o front usa para notar job sumido)."""
+    ativos = []
+    for chave, job in _JOBS.items():
+        if chave.startswith("mc:") and not job.done:
+            ultimo = next((e.get("msg") for e in reversed(job.log) if e.get("msg")), "Executando…")
+            ativos.append({"chave": chave, "processo": job.processo or "", "paj": job.paj or "", "status": ultimo})
+    falhas = [h for h in _MC_HISTORICO if not h["ok"] and not h["ciente"]]
+    return JSONResponse({"ok": True, "ativos": ativos, "falhas": falhas,
+                         "concluidos": sorted({h["chave"] for h in _MC_HISTORICO})})
+
+
+@router.post("/api/mera-ciencia/falhas/{falha_id}/ciente", response_class=JSONResponse)
+async def api_mera_ciencia_falha_ciente(falha_id: str):
+    for h in _MC_HISTORICO:
+        if h["id"] == falha_id:
+            h["ciente"] = True
+    return JSONResponse({"ok": True})
 
 
 @router.get("/api/intimacoes/{processo}/dar-mera-ciencia")
 async def api_dar_mera_ciencia(processo: str, ato: str, descricao: str = "", eventos: str = "",
                                 gerenciamento_tipo: str = "", gerenciamento_procurador_valor: str = "",
-                                gerenciamento_procurador_rotulo: str = "", gerenciar: str = "1"):
+                                gerenciamento_procurador_rotulo: str = "", gerenciar: str = "1",
+                                paj: str = ""):
     """SSE — IRREVERSÍVEL: dispara, para ESTE ATO (`ato` — identifica o
     sub-caso, ver módulo `intimacao_service`), as 3 ações reais e sempre
     iguais que fecham uma intimação de mera ciência (ciência com renúncia ao
@@ -415,6 +462,7 @@ async def api_dar_mera_ciencia(processo: str, ato: str, descricao: str = "", eve
     valor_override = gerenciamento_procurador_valor if tipo_override else None
     rotulo_override = (gerenciamento_procurador_rotulo or None) if tipo_override else None
     job = _Job(chave, processo=processo, ato=ato)
+    job.paj = paj
     _JOBS[chave] = job
     job.task = asyncio.create_task(
         _worker_mera_ciencia(job, processo, ato, descricao, eventos_selecionados,
