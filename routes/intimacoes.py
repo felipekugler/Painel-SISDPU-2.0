@@ -349,6 +349,35 @@ def _chave_mera_ciencia(processo: str, ato: str) -> str:
     return "mc:" + intimacao_service.chave_caso(processo, ato)
 
 
+# Fila das "Dar mera ciência" (pedido do usuário 16/12/2026): todas usam a
+# MESMA janela do e-proc, e o código das abas supõe uma ação por vez — ao
+# terminar, `eproc_client._arrumar_abas` fecha abas que outra execução ainda
+# usaria, e `_fechar_abas_peticionamento` derruba a tela de peticionamento de
+# outro ato do mesmo processo. Então o usuário dispara quantas quiser, mas elas
+# rodam UMA DE CADA VEZ, na ordem de chegada; quem espera mostra a posição no
+# card flutuante (último `msg` do job, ver `api_mera_ciencia_estado`).
+_MC_LOCK = asyncio.Lock()
+_MC_ESPERA: list = []
+
+
+async def _aguardar_vez_mera_ciencia(job: _Job, log_cb) -> None:
+    _MC_ESPERA.append(job)
+    try:
+        ultimo = None
+        # Sem `await` entre a checagem e o acquire: nenhuma outra tarefa entra no meio.
+        while not (_MC_ESPERA[0] is job and not _MC_LOCK.locked()):
+            a_frente = _MC_ESPERA.index(job) + (1 if _MC_LOCK.locked() else 0)
+            if a_frente != ultimo:
+                log_cb("info", f"Na fila — aguardando {a_frente} mera(s) ciência(s) à frente "
+                               "(uma por vez no e-proc)…")
+                ultimo = a_frente
+            await asyncio.sleep(1)
+        await _MC_LOCK.acquire()
+    finally:
+        _MC_ESPERA.remove(job)
+    log_cb("info", "Sua vez — iniciando no e-proc…")
+
+
 async def _worker_mera_ciencia(job: _Job, processo: str, ato: str, descricao_mov: str,
                                 eventos_selecionados: list[str] | None,
                                 gerenciamento_tipo: str | None, gerenciamento_procurador_valor: str | None,
@@ -358,7 +387,11 @@ async def _worker_mera_ciencia(job: _Job, processo: str, ato: str, descricao_mov
     def log_cb(level: str, msg: str) -> None:
         job.emitir({"level": level, "msg": msg})
 
+    vez = False
+    resultado: dict = {"ok": False, "erro": "Execução interrompida antes de terminar."}
     try:
+        await _aguardar_vez_mera_ciencia(job, log_cb)
+        vez = True
         resultado = await mera_ciencia_service.dar_mera_ciencia(
             processo, ato, descricao_mov, log_cb, eventos_selecionados=eventos_selecionados,
             gerenciamento_tipo=gerenciamento_tipo,
@@ -368,6 +401,8 @@ async def _worker_mera_ciencia(job: _Job, processo: str, ato: str, descricao_mov
         resultado = {"ok": False, "erro": f"{type(e).__name__}: {e}"}
         log_cb("erro", f"Falha inesperada: {e}")
     finally:
+        if vez:
+            _MC_LOCK.release()
         _registrar_fim_mera_ciencia(job, resultado)
         job.concluir(resultado)
         _JOBS.pop(chave, None)
