@@ -498,7 +498,8 @@ function prazosEprocApp() {
       const caso = this.casoDe(c, p);
       if (!caso) return;
       window.dispatchEvent(new CustomEvent('mera-ciencia-avulsa', {
-        detail: { numero: c.processo, caso, pajNorm: this.pajNormDe(c, p), prazo: p, chave: this.chaveMc(p) } }));
+        detail: { numero: c.processo, caso, pajNorm: this.pajNormDe(c, p), prazo: p, chave: this.chaveMc(p),
+                  aoTerminar: (ok) => { if (ok) return this.carregarIntimacoes(); } } }));
     },
     nomeDocumentoAto(nomeArquivo) { return (nomeArquivo || '').replace(/\.[^.]+$/, '') || nomeArquivo; },
     corBadgeDocumentoAto(nomeArquivo) {

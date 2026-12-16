@@ -66,10 +66,12 @@ function processoJudicialBlock(cfg) {
         // só enquanto o Defensor não tiver editado à mão (mesma convenção já
         // usada em `static/js/intimacoes.js:_descricaoEditada`). `resolver` é
         // a função `resolve` da Promise devolvida por `_confirmarModal`.
-        // `fase`: 'confirmando' (checklist + dropdowns + Cancelar/Confirmar)
-        // -> 'executando' (spinner, `status` mostra o andamento ao vivo — o
-        // modal FICA ABERTO durante a execução real, nunca fecha sozinho no
-        // meio) -> 'concluido' (só então aparece "Fechar").
+        // `fase`: 'confirmando' (checklist + dropdowns + Cancelar/Confirmar).
+        // Ao confirmar, o modal FECHA e a execução segue em segundo plano
+        // (pedido do usuário 16/12/2026) — andamento no card flutuante
+        // (`tarefasMc`), falha num aviso em primeiro plano (`falhasMc`).
+        tarefasMc: [],
+        falhasMc: [],
         confirmDialog: {
             show: false, resolver: null, fase: 'confirmando', status: '', numeroProcesso: '',
             descricaoAto: '', prazosDisponiveis: [], prazosSelecionados: {},
@@ -685,6 +687,8 @@ function processoJudicialBlock(cfg) {
                 const gerRotulo = !cd.gerenciarAtivo || gerTipo === 'D' ? '' : cd.gerenciamentoProcuradorRotulo;
                 const gerenciar = cd.gerenciarAtivo;
 
+                // Fecha o modal já aqui: a execução segue em segundo plano.
+                this._fecharConfirmModal();
                 entregue = true;
                 await this._executarMeraCienciaSSE(idx, chaveBusy, numero, caso.ato, descricao, eventosSelecionados,
                                                     gerTipo, gerValor, gerRotulo, gerenciar);
@@ -697,18 +701,24 @@ function processoJudicialBlock(cfg) {
         // visual do que foi lançado no SISDPU). Fora da página do PAJ,
         // `meraCienciaAvulsaBlock` (abaixo) troca isto por "fecha o modal e
         // avisa a página" — ex.: a Triagem recarrega só a lista.
-        async _aposSucessoMeraCiencia() {
-            this.confirmDialog.status = 'Concluído ✓ — atualizando movimentações do PAJ…';
-            if (typeof window.atualizarMovimentacoesPaj === 'function' && window._paj_norm) {
-                try { await window.atualizarMovimentacoesPaj(window._paj_norm); } catch (e) { /* ignore */ }
-            }
-            window.location.reload();
-            await new Promise(() => {});  // a navegação encerra este fluxo
+        // Sucesso em segundo plano (16/12/2026): nada de aviso nem de recarregar
+        // a página — só atualiza, em silêncio, a tabela de movimentações (mesmo
+        // evento do ícone de atualizar) e as intimações deste processo.
+        async _aposSucessoMeraCiencia(idx) {
+            window.dispatchEvent(new CustomEvent('mov-tabela-atualizar'));
+            try { await this.carregarIntimacoes(idx); } catch (e) { /* ignore */ }
         },
+        _falhaMeraCiencia(numero, msg, paj) {
+            this.falhasMc.push({ numero, paj: paj || '', msg });
+        },
+        _fecharFalhaMc() { this.falhasMc.shift(); },
         _executarMeraCienciaSSE(idx, chaveBusy, numero, ato, descricao, eventosSelecionados,
                                  gerenciamentoTipo, gerenciamentoProcuradorValor, gerenciamentoProcuradorRotulo, gerenciar) {
             return new Promise((resolve) => {
-                this.confirmDialog.status = 'Executando…';
+                const tarefa = { id: Date.now() + Math.random(), numero, paj: this._pajLabelAtual(), status: 'Executando…' };
+                this.tarefasMc.push(tarefa);
+                const t = this.tarefasMc[this.tarefasMc.length - 1];  // proxy reativo
+                const encerrar = () => { this.tarefasMc = this.tarefasMc.filter((x) => x.id !== tarefa.id); };
                 const qs = new URLSearchParams({
                     descricao, ato, eventos: (eventosSelecionados || []).join(','),
                     gerenciamento_tipo: gerenciamentoTipo || '',
@@ -718,35 +728,28 @@ function processoJudicialBlock(cfg) {
                 });
                 const es = new EventSource(`/api/intimacoes/${encodeURIComponent(numero)}/dar-mera-ciencia?${qs}`);
                 es.addEventListener('log', (ev) => {
-                    try { this.confirmDialog.status = JSON.parse(ev.data).msg; } catch (e) { /* ignore */ }
+                    try { t.status = JSON.parse(ev.data).msg; } catch (e) { /* ignore */ }
                 });
                 es.addEventListener('done', async (ev) => {
                     let res = {};
                     try { res = JSON.parse(ev.data); } catch (e) { /* ignore */ }
                     this.meraCienciaBusy[chaveBusy] = false;
                     es.close();
+                    encerrar();
                     if (res.ok) {
-                        // Sucesso (pedido do usuário 2026-09-24): atualiza as
-                        // movimentações do PAJ (mesma função global já usada pelo
-                        // ícone de atualizar da tabela de movimentações) e recarrega
-                        // a página inteira — nunca fica só no "Concluído ✓" sem dar
-                        // pro Defensor a conferência visual do que foi lançado no
-                        // SISDPU. Nunca resolve/chega no `finally` daqui pra baixo —
-                        // a própria navegação encerra este fluxo.
-                        await this._aposSucessoMeraCiencia();
+                        await this._aposSucessoMeraCiencia(idx);
                         resolve();
                         return;
                     }
-                    this.confirmDialog.status = 'Erro: ' + (res.erro || 'falha desconhecida');
-                    this.confirmDialog.fase = 'concluido';
+                    this._falhaMeraCiencia(numero, res.erro || 'falha desconhecida', tarefa.paj);
                     await this.carregarIntimacoes(idx);
                     resolve();
                 });
                 es.onerror = () => {
-                    this.confirmDialog.status = 'Erro de conexão com o servidor';
-                    this.confirmDialog.fase = 'concluido';
                     this.meraCienciaBusy[chaveBusy] = false;
                     es.close();
+                    encerrar();
+                    this._falhaMeraCiencia(numero, 'Conexão com o servidor perdida antes do fim — confira no e-proc e no SISDPU se a ciência e a movimentação foram lançadas.', tarefa.paj);
                     resolve();
                 };
             });
@@ -950,14 +953,7 @@ function meraCienciaAvulsaBlock() {
             return m ? m[1] + '/' + m[2] + '-' + m[3] : '';
         },
         async _aposSucessoMeraCiencia() {
-            if (!this._aoTerminar) {
-                this.confirmDialog.status = 'Concluído ✓ — atualizando…';
-                window.location.reload();
-                await new Promise(() => {});
-            }
-            this._fecharConfirmModal();
-            if (typeof showToast === 'function') showToast('Mera ciência concluída.', 'success');
-            try { await this._aoTerminar(true); } catch (e) { /* ignore */ }
+            if (this._aoTerminar) { try { await this._aoTerminar(true); } catch (e) { /* ignore */ } }
         },
         async dar(d) {
             if (!d || !d.caso || !d.numero) return;

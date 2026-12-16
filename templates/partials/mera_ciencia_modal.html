@@ -151,3 +151,40 @@
         </div>
     </div>
 </template>
+<!-- Execução em segundo plano (pedido do usuário 16/12/2026): ao confirmar, o modal
+     acima fecha e o trabalho segue sem travar a página. Card flutuante discreto com
+     o andamento; sucesso não avisa nada; falha abre o aviso abaixo, em primeiro plano. -->
+<template x-teleport="body">
+    <div>
+        <div class="fixed bottom-4 right-4 flex flex-col gap-2 w-80 max-w-[90vw]" style="z-index: 900"
+             x-show="tarefasMc.length" x-cloak>
+            <template x-for="t in tarefasMc" :key="t.id">
+                <div class="bg-base-100 border border-base-300 shadow-lg rounded-lg px-3 py-2 text-xs">
+                    <div class="flex items-center gap-2 font-semibold">
+                        <span class="loading loading-spinner loading-xs text-warning"></span>
+                        <span x-text="'Mera ciência — ' + _fmtProcessoMc(t.numero)"></span>
+                    </div>
+                    <div class="text-base-content/60 mt-0.5 truncate" :title="t.status" x-text="t.status"></div>
+                </div>
+            </template>
+        </div>
+        <div class="modal" :class="{'modal-open': falhasMc.length}" style="z-index: 1000">
+            <div class="modal-box w-11/12 max-w-xl" x-show="falhasMc.length">
+                <h3 class="font-bold text-base text-center bg-error/10 text-error border border-error/40 rounded-md py-2">Falha na mera ciência — confira</h3>
+                <div class="py-3 text-sm space-y-1">
+                    <div><span class="text-base-content/70">Processo:</span>
+                        <span class="font-medium" x-text="_fmtProcessoMc((falhasMc[0] || {}).numero)"></span></div>
+                    <div x-show="(falhasMc[0] || {}).paj"><span class="text-base-content/70">PAJ:</span>
+                        <span class="font-medium" x-text="(falhasMc[0] || {}).paj"></span></div>
+                    <div class="text-error font-medium whitespace-pre-line" x-text="(falhasMc[0] || {}).msg"></div>
+                    <p class="text-xs text-base-content/60 pt-1">Confira no e-proc e no SISDPU o que chegou a ser lançado antes de tentar de novo.</p>
+                </div>
+                <div class="modal-action">
+                    <span class="text-xs text-base-content/60 mr-auto self-center" x-show="falhasMc.length > 1"
+                          x-text="'+' + (falhasMc.length - 1) + ' outra(s) falha(s)'"></span>
+                    <button type="button" class="btn btn-sm" @click="_fecharFalhaMc()">Fechar</button>
+                </div>
+            </div>
+        </div>
+    </div>
+</template>
