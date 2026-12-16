@@ -28,6 +28,8 @@ function intimacoesPage() {
         itens: [],
         carregando: false,
         expandido: {},
+        // Blocos recolhidos (clique no cabeçalho) — lembrado entre visitas.
+        blocoFechado: (() => { try { return JSON.parse(localStorage.getItem('triagem-blocos-fechados')) || {}; } catch (e) { return {}; } })(),
         vinculoInput: {},
         // Todos os mapas abaixo são chaveados por `it.chave_caso`
         // ("<processo>:<ato>", ver módulo services/intimacao_service.py),
@@ -371,14 +373,14 @@ function intimacoesPage() {
             return this.itens.filter(it => this.tipoFiltro.includes(this.tipoLabel(it)));
         },
 
-        todosSelecionados() {
-            const vis = this.itensFiltrados();
+        todosSelecionados(lista) {
+            const vis = lista || this.itensFiltrados();
             return vis.length > 0 && vis.every(it => this.selecionados[it.chave_caso]);
         },
 
-        alternarSelecionarTodos() {
-            const vis = this.itensFiltrados();
-            const marcar = !this.todosSelecionados();
+        alternarSelecionarTodos(lista) {
+            const vis = lista || this.itensFiltrados();
+            const marcar = !this.todosSelecionados(vis);
             vis.forEach(it => { this.selecionados[it.chave_caso] = marcar; });
         },
 
@@ -422,6 +424,31 @@ function intimacoesPage() {
                 if (va > vb) return 1 * dir;
                 return 0;
             });
+        },
+
+        // Blocos da tabela (pedido do usuário 16/12/2026), como na página de
+        // Retornos: 1º as sugestões de mera ciência (verde), depois as que
+        // requerem ação (laranja), por último as ainda não analisadas (cinza).
+        // "Mera ciência" = toda classificação que `classifClasse` pinta de
+        // 'ciencia' (só ciência, RPV/sentença conferidas, sem interesse recursal).
+        grupos() {
+            const ciencia = [], acao = [], outros = [];
+            for (const it of this.itensOrdenados()) {
+                const c = it.vinculo_status !== 'pendente' && (it.confronto || {}).classificacao;
+                if (!c) outros.push(it);
+                else if (this.classifClasse(it) === 'ciencia') ciencia.push(it);
+                else acao.push(it);
+            }
+            const gs = [];
+            if (ciencia.length) gs.push({ key: 'ciencia', titulo: 'Sugestão de mera ciência', classe: 'grp-ciencia', itens: ciencia });
+            if (acao.length) gs.push({ key: 'acao', titulo: 'Requer ação', classe: 'grp-acao', itens: acao });
+            if (outros.length) gs.push({ key: 'outros', titulo: 'Não analisados', classe: 'grp-outros', itens: outros });
+            return gs;
+        },
+
+        alternarBloco(key) {
+            this.blocoFechado[key] = !this.blocoFechado[key];
+            try { localStorage.setItem('triagem-blocos-fechados', JSON.stringify(this.blocoFechado)); } catch (e) { /* ignore */ }
         },
 
         temPendente() {

@@ -110,6 +110,32 @@
     .lembrete-pop td { padding: 3px 7px; vertical-align: top; }
     .lembrete-pop td:first-child { text-align: center; color: #666; width: 1.6rem; }
     .lembrete-pop tr:nth-of-type(even) { background: rgba(0,0,0,0.05); }
+
+    /* Blocos por sugestão da análise (16/12/2026) — mesmo visual da página de
+       Retornos (mera conclusão / requer ação / sem análise). */
+    .intim-block-head {
+        display: flex; align-items: center; gap: 8px;
+        padding: 9px 16px; font-weight: 700; font-size: 13.5px;
+        border-top-left-radius: 12px; border-top-right-radius: 12px;
+        border-bottom: 1px solid var(--border, rgba(0,0,0,0.08));
+    }
+    .intim-block-head.intim-block-fechado { border-radius: 12px; border-bottom: 0; }
+    .intim-block-caret { flex: none; transition: transform .15s; }
+    .intim-block-caret.aberto { transform: rotate(90deg); }
+    .intim-block-head .intim-block-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+    .intim-block-head .intim-block-count {
+        margin-left: 6px; font-size: 11.5px; font-weight: 700;
+        padding: 1px 8px; border-radius: 999px; background: rgba(0,0,0,0.10);
+    }
+    .intim-block-head.grp-ciencia { color: #1a7f4b; background: rgba(31,157,85,0.18); }
+    .intim-block-head.grp-ciencia .intim-block-dot { background: #1f9d55; }
+    .intim-block-head.grp-acao    { color: #8a5a00; background: rgba(217,164,65,0.20); }
+    .intim-block-head.grp-acao    .intim-block-dot { background: #d9a441; }
+    .intim-block-head.grp-outros  { color: var(--text-secondary, #6b7280); background: rgba(120,120,120,0.14); }
+    .intim-block-head.grp-outros  .intim-block-dot { background: var(--text-tertiary, #9ca3af); }
+    :root[data-theme="dark"] .intim-block-head.grp-ciencia { color: #4ade80; }
+    :root[data-theme="dark"] .intim-block-head.grp-acao    { color: #e8b75a; }
+    :root[data-theme="dark"] .intim-block-head .intim-block-count { background: rgba(255,255,255,0.12); }
 </style>
 
 <!-- SEM `x-init="init()"`: o Alpine já chama `init()` sozinho, automaticamente,
@@ -184,8 +210,23 @@
         </div>
     </div>
 
+    <!-- Blocos por sugestão da análise (pedido do usuário 16/12/2026), como na
+         página de Retornos: verde = sugestão de mera ciência; laranja = requer
+         ação; cinza = ainda não analisados. A ordenação por coluna vale dentro
+         de cada bloco. -->
+    <template x-for="g in grupos()" :key="g.key">
     <div class="card bg-base-200 shadow mb-4" x-show="!carregando && itens.length">
-        <div class="card-body p-0">
+        <div class="intim-block-head cursor-pointer select-none" :class="[g.classe, blocoFechado[g.key] ? 'intim-block-fechado' : '']"
+             @click="alternarBloco(g.key)" :title="blocoFechado[g.key] ? 'Mostrar o bloco' : 'Recolher o bloco'">
+            <svg class="intim-block-caret" :class="blocoFechado[g.key] ? '' : 'aberto'" xmlns="http://www.w3.org/2000/svg"
+                 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="width:13px;height:13px">
+                <path stroke-linecap="round" stroke-linejoin="round" d="m9 5 7 7-7 7" />
+            </svg>
+            <span class="intim-block-dot"></span>
+            <span x-text="g.titulo"></span>
+            <span class="intim-block-count" x-text="g.itens.length"></span>
+        </div>
+        <div class="card-body p-0" x-show="!blocoFechado[g.key]">
             <!-- `overflow-y-hidden` explícito (não só deixar no padrão
                  'visible') — bug real de navegador (2026-08-28): o
                  `scrollHeight` de um `<table>` (e de qualquer ancestral que o
@@ -210,8 +251,8 @@
                         <tr>
                             <th class="w-6 text-center">
                                 <input type="checkbox" class="checkbox checkbox-xs"
-                                       :checked="todosSelecionados()" @click="alternarSelecionarTodos()"
-                                       title="Selecionar todos os visíveis">
+                                       :checked="todosSelecionados(g.itens)" @click="alternarSelecionarTodos(g.itens)"
+                                       title="Selecionar todos deste bloco">
                             </th>
                             <th class="w-6"></th>
                             <th class="w-[238px] whitespace-nowrap intim-th-sort" @click="ordenarPor('processo')">
@@ -239,7 +280,7 @@
                             <th class="w-[104px] text-center">Ações</th>
                         </tr>
                     </thead>
-                    <template x-for="it in itensOrdenados()" :key="it.chave_caso">
+                    <template x-for="it in g.itens" :key="it.chave_caso">
                         <tbody :class="expandido[it.chave_caso] ? 'intim-row-open' : ''">
                             <tr class="hover cursor-pointer" @click="toggle(it)">
                                 <td class="text-center align-top" @click.stop>
@@ -599,6 +640,7 @@
             </div>
         </div>
     </div>
+    </template>
 
     <!-- Menu global único (processo): sempre o mesmo elemento, reposicionado por
          clique — teleportado pro <body> pra escapar do overflow-x da tabela
@@ -690,5 +732,5 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="/static/js/intimacoes.js?v={{ app_version }}-mc3"></script>
+<script src="/static/js/intimacoes.js?v={{ app_version }}-gr2"></script>
 {% endblock %}
