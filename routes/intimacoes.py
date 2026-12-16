@@ -166,12 +166,36 @@ async def api_evento_referenciado(processo: str, ato: str):
         return JSONResponse({"ok": False, "erro": "Caso não encontrado."}, status_code=404)
 
     if "ato_referenciado_cache" in caso:
-        return JSONResponse({"ok": True, "dados": caso["ato_referenciado_cache"]})
+        dados = caso["ato_referenciado_cache"]
+    else:
+        dados = await intimacao_ia_service.obter_evento_referenciado_leve(processo, caso.get("prazos") or [])
+        if dados is not None:
+            intimacao_service.salvar_estado(caso["chave_caso"], ato_referenciado_cache=dados)
+    return JSONResponse({"ok": True, "dados": _com_arquivos_do_disco(processo, dados)})
 
-    dados = await intimacao_ia_service.obter_evento_referenciado_leve(processo, caso.get("prazos") or [])
-    if dados is not None:
-        intimacao_service.salvar_estado(caso["chave_caso"], ato_referenciado_cache=dados)
-    return JSONResponse({"ok": True, "dados": dados})
+
+def _com_arquivos_do_disco(processo: str, dados: dict | None) -> dict | None:
+    """Recalcula `arquivos_baixados` de cada ato a partir da pasta local do
+    processo (leitura de disco, sem e-proc). O cache acima congela essa
+    lista no momento em que foi gravado — normalmente ANTES da análise, que
+    é quem baixa o ato. Sem este recálculo o selo ficava cinza ("clique p/
+    baixar") mesmo com o documento já baixado pela análise (pedido do
+    usuário 2026-12-16: o ato baixado na análise deve ficar acessível no
+    selo da coluna "Tipo de intimação")."""
+    if not dados or not dados.get("atos_referenciados"):
+        return dados
+    from ingestao import eproc_mcp_client
+    try:
+        no_disco = eproc_mcp_client.listar_arquivos_baixados(processo)
+    except Exception:
+        return dados
+    return {
+        **dados,
+        "atos_referenciados": [
+            {**a, "arquivos_baixados": no_disco.get(str(a.get("numero")), [])}
+            for a in dados["atos_referenciados"]
+        ],
+    }
 
 
 @router.get("/api/intimacoes/{processo}/eventos-do-ato", response_class=JSONResponse)
