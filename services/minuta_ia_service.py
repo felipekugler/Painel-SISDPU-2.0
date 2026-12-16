@@ -63,6 +63,7 @@ Estado em memória (`_status`), 1 geração por PAJ por vez — mesmo padrão de
 from __future__ import annotations
 
 import contextlib
+import logging
 import re
 import subprocess
 import sys
@@ -291,6 +292,7 @@ def iniciar(paj_norm: str, processo: str, tipo_slug: str, documentos: list[dict]
     with _lock:
         _status[paj_norm] = {"status": "running", "erro": "", "iniciado_em": datetime.now().isoformat(timespec="seconds")}
 
+    lembrar_loop_principal()
     t = threading.Thread(target=_gerar_worker, args=(paj_norm, processo, tipo_slug, documentos, orientacao, usar_teses),
                          daemon=True)
     t.start()
@@ -520,7 +522,27 @@ def _resolver_documentos(paj_norm: str, processo: str, documentos: list[dict]) -
     documentos do PAJ já estão sincronizados em `Arquivos/`."""
     import asyncio
 
+    # Roda no laço PRINCIPAL do painel: a sessão do e-proc (curl_cffi) fica
+    # presa ao laço em que foi criada; um asyncio.run() aqui na thread falhava
+    # com "attached to a different loop" e nada era baixado (PAJ 2025/029-01428,
+    # 15/12/2026).
+    loop = _loop_principal
+    if loop is not None and loop.is_running():
+        fut = asyncio.run_coroutine_threadsafe(_resolver_async(paj_norm, processo, documentos), loop)
+        return fut.result(timeout=900)
     return asyncio.run(_resolver_async(paj_norm, processo, documentos))
+
+
+_loop_principal = None
+
+
+def lembrar_loop_principal() -> None:
+    """Chamado pelas rotas (async) antes de disparar a thread de geração."""
+    import asyncio
+
+    global _loop_principal
+    with contextlib.suppress(RuntimeError):
+        _loop_principal = asyncio.get_running_loop()
 
 
 async def _resolver_async(paj_norm: str, processo: str, documentos: list[dict]) -> list[Path]:
@@ -574,23 +596,28 @@ async def _resolver_async(paj_norm: str, processo: str, documentos: list[dict]) 
                 if d.get("origem") == "processo" and d.get("evento_numero") and not d.get("arquivo")]
     eventos_a_baixar = sorted({str(d["evento_numero"]) for d in pendentes})
     if eventos_a_baixar and numero_limpo:
-        with contextlib.suppress(Exception):
+        try:
             res = await mcp.baixar_documentos_evento(numero_limpo, 1, eventos_a_baixar)
-            baixados = res.get("baixados") or []  # [{evento, sigla, nome, arquivo (caminho completo), ...}]
-            for d in pendentes:
-                numero_evento = str(d["evento_numero"])
-                sigla = d.get("sigla")
-                if sigla:
-                    encontrados = [b for b in baixados
-                                   if str(b.get("evento")) == numero_evento and b.get("sigla") == sigla]
-                else:
-                    # Sem sigla (não deveria ocorrer com o front atual) —
-                    # inclui todos os arquivos baixados deste evento.
-                    encontrados = [b for b in baixados if str(b.get("evento")) == numero_evento]
-                for b in encontrados:
-                    caminho = b.get("arquivo")
-                    if caminho and Path(caminho).exists():
-                        caminhos.append(Path(caminho))
+        except Exception as e:  # noqa: BLE001
+            res = {"erro": f"{type(e).__name__}: {e}"}
+        if res.get("erro"):  # antes era engolido sem rastro
+            logging.getLogger(__name__).warning("Minuta/petição IA: falha ao baixar eventos %s do processo %s: %s",
+                                                eventos_a_baixar, numero_limpo, str(res["erro"])[:500])
+        baixados = res.get("baixados") or []  # [{evento, sigla, nome, arquivo (caminho completo), ...}]
+        for d in pendentes:
+            numero_evento = str(d["evento_numero"])
+            sigla = d.get("sigla")
+            if sigla:
+                encontrados = [b for b in baixados
+                               if str(b.get("evento")) == numero_evento and b.get("sigla") == sigla]
+            else:
+                # Sem sigla (não deveria ocorrer com o front atual) —
+                # inclui todos os arquivos baixados deste evento.
+                encontrados = [b for b in baixados if str(b.get("evento")) == numero_evento]
+            for b in encontrados:
+                caminho = b.get("arquivo")
+                if caminho and Path(caminho).exists():
+                    caminhos.append(Path(caminho))
 
     # 3) Anexos do PAJ (já sincronizados do SISDPU, em Arquivos/).
     for d in documentos:

@@ -122,6 +122,8 @@ def iniciar(paj_norm: str, processo: str, prazo_ids: list[str], usar_teses: bool
         _status[paj_norm] = {"status": "running", "erro": "", "iniciado_em": datetime.now().isoformat(timespec="seconds")}
 
     documentos = [d for d in (documentos or []) if isinstance(d, dict) and d.get("origem")]
+    from services import minuta_ia_service
+    minuta_ia_service.lembrar_loop_principal()  # download do e-proc no laço do painel
     t = threading.Thread(target=_gerar_worker,
                          args=(paj_norm, processo, prazo_ids, usar_teses, (orientacao or "").strip(), documentos),
                          daemon=True)
