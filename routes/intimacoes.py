@@ -165,8 +165,14 @@ async def api_evento_referenciado(processo: str, ato: str):
     if not caso:
         return JSONResponse({"ok": False, "erro": "Caso não encontrado."}, status_code=404)
 
-    if "ato_referenciado_cache" in caso:
-        dados = caso["ato_referenciado_cache"]
+    cache = caso.get("ato_referenciado_cache")
+    # Cache gravado com a parte malformada (sem "PAPEL - NOME") vem do bug do
+    # parser do MCP corrigido em 2026-12-16 ("(art. 535, CPC)" lido como
+    # parte) — relê ao vivo em vez de servir o nome errado pra sempre.
+    if cache and " - " not in (cache.get("parte_intimada") or " - "):
+        cache = None
+    if cache:
+        dados = cache
     else:
         dados = await intimacao_ia_service.obter_evento_referenciado_leve(processo, caso.get("prazos") or [])
         if dados is not None:
