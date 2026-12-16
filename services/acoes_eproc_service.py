@@ -754,7 +754,10 @@ async def _prazo_residual_no_meu_painel(processo: str) -> dict:
     if not meus:
         return {"tem_residual": False, "quantidade": 0}
 
+    from services import eproc_procurador_service
+
     intimacoes: list[dict] = []
+    cabecalho: dict = {}
     for instancia in (1, 2):
         try:
             res = await eproc_mcp_client.triagem_processo(processo, instancia=instancia)
@@ -762,9 +765,34 @@ async def _prazo_residual_no_meu_painel(processo: str) -> dict:
             res = None
         if res and not res.get("erro"):
             intimacoes = res.get("intimacoes") or []
+            cabecalho = res.get("cabecalho") or {}
             break
     else:
         return {"tem_residual": True, "quantidade": len(meus)}
+
+    # Só conta intimação VINCULADA a mim (`vinculo_intimacao`). Bug real
+    # 2026-12-16 (processo 5073315-65.2026.4.04.7000, PAJ 2026/029-04071):
+    # as 2 intimações da DPU (ev. 5 e 8) já estavam fechadas pela mera
+    # ciência, mas a do INSS (ev. 7, mesmo dia e mesmos 15 dias, ainda
+    # aberta) casava só por data+dias e bloqueava o gerenciamento. Sem
+    # identidade do procurador (cofre trancado) mantém o critério antigo,
+    # mais amplo — nunca libera às cegas.
+    try:
+        identificador = eproc_procurador_service.meu_identificador(processo)
+    except Exception:  # noqa: BLE001
+        identificador = ""
+
+    if identificador:
+        # Cada prazo do MEU Painel casado um-para-um com a SUA intimação
+        # (mesmo casamento de "Dar mera ciência": mesmo segundo de
+        # expedição primeiro, parte do cabeçalho antes de interessado) —
+        # inclusive as já fechadas, pra saber se AQUELA continua aberta.
+        # Prazo sem casamento nenhum conta como residual (nunca libera às
+        # cegas).
+        casados = eproc_procurador_service.casar_prazos(
+            meus, intimacoes, cabecalho, identificador, so_ativas=False)
+        residuais = sum(1 for idx in casados if idx is None or intimacoes[idx].get("ativa", True))
+        return {"tem_residual": residuais > 0, "quantidade": residuais}
 
     residuais = 0
     for p in meus:

@@ -449,11 +449,14 @@ _MC_HISTORICO: collections.deque = collections.deque(maxlen=200)
 
 def _registrar_fim_mera_ciencia(job: _Job, resultado: dict | None) -> None:
     r = resultado or {}
+    # Sucesso com gerenciamento pulado por prazo restante vira AVISO (não
+    # falha): a ciência e o SISDPU foram feitos, só o substabelecimento não.
+    aviso = str((r.get("resultado") or {}).get("gerenciamento_aviso") or "") if r.get("ok") else ""
     _MC_HISTORICO.append({
         "id": uuid.uuid4().hex, "chave": job.chave, "processo": job.processo or "",
-        "paj": job.paj or "", "ok": bool(r.get("ok")),
-        "msg": "" if r.get("ok") else str(r.get("erro") or "falha desconhecida"),
-        "em": time.time(), "ciente": bool(r.get("ok")),
+        "paj": job.paj or "", "ok": bool(r.get("ok")), "aviso": bool(aviso),
+        "msg": aviso if r.get("ok") else str(r.get("erro") or "falha desconhecida"),
+        "em": time.time(), "ciente": bool(r.get("ok")) and not aviso,
     })
 
 
@@ -466,7 +469,7 @@ async def api_mera_ciencia_estado():
         if chave.startswith("mc:") and not job.done:
             ultimo = next((e.get("msg") for e in reversed(job.log) if e.get("msg")), "Executando…")
             ativos.append({"chave": chave, "processo": job.processo or "", "paj": job.paj or "", "status": ultimo})
-    falhas = [h for h in _MC_HISTORICO if not h["ok"] and not h["ciente"]]
+    falhas = [h for h in _MC_HISTORICO if not h["ciente"]]  # falhas e avisos ainda não vistos
     return JSONResponse({"ok": True, "ativos": ativos, "falhas": falhas,
                          "concluidos": sorted({h["chave"] for h in _MC_HISTORICO})})
 

@@ -291,6 +291,9 @@ async def dar_mera_ciencia(processo: str, ato: str, descricao_mov: str, log_cb,
             # repete "Dar mera ciência" no(s) ato(s) restante(s); quando não
             # sobrar mais nenhum, o gerenciamento libera sozinho.
             msg = res_ger.get("erro") or "Gerenciamento bloqueado: prazo residual neste processo."
+            # Aviso em primeiro plano (componente global de base.html) mesmo
+            # com a mera ciência concluída — pedido do usuário 16/12/2026.
+            resultado["gerenciamento_aviso"] = msg
             registrar("muted", f"{processo}: {msg} Gerenciamento NÃO executado agora — "
                               "trate o(s) prazo(s) restante(s) e repita depois.")
         else:
