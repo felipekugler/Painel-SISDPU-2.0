@@ -150,7 +150,15 @@ window.garantirEproc = async function () {
     return ok;
 };
 
+// Sem reticências em selos/toasts (pedido do usuário 17/12/2026): "…" passa
+// a impressão de texto cortado e esconde o conteúdo da mensagem.
+function semReticencias(texto) {
+    return String(texto == null ? '' : texto).replace(/\s*(…|\.{3})/g, '').trim();
+}
+window.semReticencias = semReticencias;
+
 function showToast(msg, type) {
+    msg = semReticencias(msg);
     type = type || 'info';
     const container = document.getElementById('toast-container');
     if (!container) return;

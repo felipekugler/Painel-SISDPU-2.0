@@ -28,7 +28,8 @@
         const classe = tom === 'ok' ? 'alert-success' : tom === 'erro' ? 'alert-error' : 'alert-info';
         el.className = 'alert ' + classe + ' text-sm py-2 px-4 shadow-lg';
         el.innerHTML = (tom ? '' : '<span class="loading loading-spinner loading-xs"></span>') + '<span></span>';
-        el.lastChild.textContent = texto;
+        // Sem reticências no selo (pedido do usuário 17/12/2026) — ver app.js:semReticencias.
+        el.lastChild.textContent = String(texto || '').replace(/\s*(…|\.{3})/g, '').trim();
         if (acao) {
             const b = document.createElement('button');
             b.type = 'button';

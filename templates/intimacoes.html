@@ -694,7 +694,7 @@
                             <span x-show="job.status === 'rodando'" class="loading loading-spinner loading-xs"></span>
                             <span x-show="job.status === 'ok'" class="text-success">✓</span>
                             <span x-show="job.status === 'erro'" class="text-error">✗</span>
-                            <span class="text-sm font-semibold truncate" x-text="job.titulo"></span>
+                            <span class="text-sm font-semibold break-words" x-text="semReticencias(job.titulo)"></span>
                         </div>
                         <div class="flex items-center gap-1 shrink-0">
                             <button class="btn btn-ghost btn-xs px-1.5" @click="toggleJobMinimizado(job)"
